@@ -36,5 +36,5 @@ const out = path.join(root, 'release', `Lumora-Setup-${version}.exe`);
 const env = { ...process.env };
 if (nsisdir) env.NSISDIR = nsisdir;
 console.log('makensis:', bin);
-execFileSync(bin, ['-V2', `-DVERSION=${version}`, `-DSRC=${src}`, `-DOUT=${out}`, path.join(root, 'build', 'installer.nsi')], { stdio: 'inherit', env, cwd: path.join(root, 'build') });
+execFileSync(bin, ['-V2', `-DVERSION=${version}`, `-DSRC=${src}`, `-DOUT=${out}`, path.join(root, 'build', 'lumora-installer.nsi')], { stdio: 'inherit', env, cwd: path.join(root, 'build') });
 console.log('built', out, (fs.statSync(out).size / 1e6).toFixed(1), 'MB');

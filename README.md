@@ -55,7 +55,7 @@ npm run dist       # Windows installer + portable exe into release/
 ```
 
 `npm run dist` downloads static ffmpeg/ffprobe builds for Windows (into `resources/bin/win32`) and bundles them.
-On Windows it uses electron-builder's NSIS target; on Linux/macOS it builds the portable exe with electron-builder and the installer with `makensis` (`build/installer.nsi`), so Wine isn't needed.
+On Windows it uses electron-builder's NSIS target; on Linux/macOS it builds the portable exe with electron-builder and the installer with `makensis` (`build/lumora-installer.nsi`), so Wine isn't needed.
 
 `npm run dist:linux` and `npm run dist:mac` build for those platforms.
 
@@ -75,7 +75,7 @@ Cloning without the installer: `GIT_LFS_SKIP_SMUDGE=1 git clone https://github.c
 electron/   main process: window, lumora:// media protocol (range streaming + live transcode),
             library scanner, filename parser, ffmpeg helpers, TMDB client, JSON store
 src/        React UI (Vite): pages, components, player, styles
-build/      app icon and the NSIS installer script
+build/      app icon and the NSIS installer script used on Linux/macOS
 scripts/    ffmpeg download, Windows dist, installer build, exe resource stamping
 ```
 
