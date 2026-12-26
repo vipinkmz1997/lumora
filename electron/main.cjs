@@ -6,6 +6,8 @@ const { JsonStore } = require('./store.cjs');
 const { Library } = require('./library.cjs');
 const ff = require('./ffmpeg.cjs');
 const tmdb = require('./tmdb.cjs');
+const { Markers } = require('./markers.cjs');
+const { LanServer } = require('./lan.cjs');
 
 app.setName('Lumora');
 if (process.env.LUMORA_USER_DATA) app.setPath('userData', process.env.LUMORA_USER_DATA);
@@ -32,6 +34,8 @@ let library = null;
 let stateStore = null;
 let libStore = null;
 let blockerId = null;
+let markers = null;
+let lan = null;
 const activeTranscodes = new Set();
 
 const MIME = {
@@ -207,7 +211,8 @@ function createWindow() {
   if (process.env.VITE_DEV_SERVER_URL) win.loadURL(process.env.VITE_DEV_SERVER_URL);
   else win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
 
-  if (process.env.LUMORA_AUTOTEST) require('./autotest.cjs')(win, library);
+  if (process.env.LUMORA_AUTOTEST === 'features') require('./autotest-features.cjs')(win, { library, markers, lan, stateStore });
+  else if (process.env.LUMORA_AUTOTEST) require('./autotest.cjs')(win, library);
 }
 
 function send(ch, payload) {
@@ -237,11 +242,11 @@ function registerIpc() {
   ipcMain.handle('library:rescan', () => { library.scan(); return true; });
   ipcMain.handle('library:refreshMeta', async () => { library.clearMetadata(); library.fetchMetadata(true); return true; });
   ipcMain.handle('library:clearCache', () => { library.clearCache(); return true; });
-  ipcMain.handle('state:get', () => stateStore.get());
+  ipcMain.handle('state:get', () => { const { lan: _lan, ...rest } = stateStore.get(); return rest; });
   ipcMain.handle('state:set', (_e, s) => {
     const prev = stateStore.get();
     const oldKey = (prev.settings && prev.settings.tmdbKey) || '';
-    const next = { ...s, window: prev.window };
+    const next = { ...s, window: prev.window, lan: prev.lan };
     stateStore.set(next);
     const newKey = (next.settings && next.settings.tmdbKey) || '';
     if (newKey !== oldKey) {
@@ -267,6 +272,47 @@ function registerIpc() {
       if (process.platform !== 'darwin' && win.setTitleBarOverlay) win.setTitleBarOverlay({ color: 'rgba(0,0,0,0)', symbolColor: opts && opts.hidden ? 'rgba(0,0,0,0)' : '#e8e8f0', height: 40 });
     } catch (_) {}
   });
+  ipcMain.handle('markers:get', (_e, id) => {
+    const f = library.fileById(id);
+    if (!f) return null;
+    const m = markers.get(f.fp);
+    if (!m) {
+      const tid = Object.values(library.titles).find((t) => t.type === 'series' && t.episodes.includes(id));
+      if (tid) markers.schedule(tid.id);
+    }
+    return m ? { intro: m.intro, recap: m.recap } : null;
+  });
+  ipcMain.handle('backup:export', async (_e, payload) => {
+    const stamp = new Date().toISOString().slice(0, 10);
+    const r = process.env.LUMORA_AUTOTEST && process.env.LUMORA_BACKUP_PATH ? { filePath: process.env.LUMORA_BACKUP_PATH } : await dialog.showSaveDialog(win, {
+      title: 'Save a Lumora backup',
+      defaultPath: path.join(app.getPath('documents'), `Lumora-backup-${stamp}.json`),
+      filters: [{ name: 'Lumora backup', extensions: ['json'] }],
+    });
+    if (r.canceled || !r.filePath) return { ok: false };
+    fs.writeFileSync(r.filePath, JSON.stringify(payload, null, 1));
+    return { ok: true, path: r.filePath };
+  });
+  ipcMain.handle('backup:import', async () => {
+    const r = process.env.LUMORA_AUTOTEST && process.env.LUMORA_BACKUP_PATH ? { filePaths: [process.env.LUMORA_BACKUP_PATH] } : await dialog.showOpenDialog(win, { title: 'Restore a Lumora backup', properties: ['openFile'], filters: [{ name: 'Lumora backup', extensions: ['json'] }] });
+    if (r.canceled || !r.filePaths.length) return { ok: false };
+    try {
+      const j = JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8'));
+      if (!j || j.kind !== 'lumora-backup' || !j.state || !Array.isArray(j.state.profiles) || typeof j.state.perProfile !== 'object') {
+        return { ok: false, error: 'That file isn’t a Lumora backup.' };
+      }
+      return { ok: true, backup: j, name: path.basename(r.filePaths[0]) };
+    } catch (e) {
+      return { ok: false, error: 'That file couldn’t be read: ' + e.message };
+    }
+  });
+  ipcMain.handle('lan:status', () => lan.status());
+  ipcMain.handle('lan:set', async (_e, on, port) => {
+    if (on) { if (lan.server && lan.port !== port) lan.stop(); return lan.start(port || 8484); }
+    return lan.stop();
+  });
+  ipcMain.handle('lan:newCode', () => lan.newCode());
+  ipcMain.handle('lan:forget', () => lan.forgetDevices());
   ipcMain.handle('player:awake', (_e, on) => {
     if (on && blockerId == null) blockerId = powerSaveBlocker.start('prevent-display-sleep');
     if (!on && blockerId != null) { powerSaveBlocker.stop(blockerId); blockerId = null; }
@@ -286,8 +332,16 @@ app.whenReady().then(async () => {
   library.on('updated', (snap) => send('library:updated', snap));
   library.on('progress', (p) => send('library:progress', p));
   library.on('error', (msg) => send('library:error', msg));
+  markers = new Markers(dataDir, library);
+  markers.on('updated', (m) => send('markers:updated', { fileId: m.fileId, intro: m.markers.intro, recap: m.markers.recap }));
+  library.on('updated', () => { if (library.progress.phase === 'idle' || library.progress.phase === 'metadata') { clearTimeout(markers.kick); markers.kick = setTimeout(() => markers.schedule(), 8000); } });
+  lan = new LanServer({ library, stateStore, markers });
+  lan.on('status', (st) => send('lan:status', st));
+  lan.on('progress', (p) => send('lan:progress', p));
+  lan.on('mylist', (p) => send('lan:mylist', p));
   registerProtocol();
   registerIpc();
+  if (st.settings.lanEnabled) lan.start(st.settings.lanPort || 8484);
   createWindow();
   library.startWatching();
   // Pick up changes made while the app was closed.
@@ -300,6 +354,7 @@ app.on('second-instance', () => {
 
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', () => {
+  if (lan) lan.stop();
   for (const p of activeTranscodes) { try { p.kill('SIGKILL'); } catch (_) {} }
   if (stateStore) stateStore.flush();
   if (libStore) libStore.flush();

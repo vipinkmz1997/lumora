@@ -43,6 +43,14 @@ Top-level folders such as `Anime`, `Kids` or `Documentaries` become their own ro
 - Plays MP4, MKV, WebM, MOV, AVI, WMV, TS and more. Files Chromium can't play natively (AC3/DTS audio, MPEG-4 Part 2, 10-bit H.264, etc.) are converted on the fly with the bundled ffmpeg
 - Keyboard: Space/K play, ←/→ or J/L seek, ↑/↓ volume, M mute, F full screen, C subtitles, N next episode, < > speed, 0-9 jump, Esc back, / search
 
+## New in 1.1
+
+- **Progress follows your files.** Each video is recognised by a fingerprint of its contents, so renaming or moving files keeps watch progress, My List and ratings. Existing progress is converted automatically on first launch.
+- **Backup and restore** (*Settings > Backup and restore*): one file with all profiles, My List, ratings, progress and settings. Restoring on another PC also re-adds library folders that exist there.
+- **Kids profiles and PIN lock.** In *Manage profiles*, turn on *Kids profile* and pick which folders it may show (a kids profile can't open Settings or change the library). *Profile lock* asks for a 4-digit PIN to open or edit a profile.
+- **Skip intro and Skip recap.** Lumora compares episodes of a season in the background to find the shared opening, and the "previously on" scenes reused from the episode before. A button appears at the right moment; both can be skipped automatically in *Settings > Playback*.
+- **Watch on other devices** (*Settings > Watch on other devices*): stream to any phone, tablet or TV browser on your home Wi-Fi. It's **off by default**. When on, Lumora shows an address, a QR code and a 6-digit pairing code that each device must enter once. Only devices with home-network addresses are answered, locked profiles still need their PIN, kids profiles still see only their folders, and full file paths are never sent. Windows will ask once whether Lumora may use the network: choose *Private networks*.
+
 ## Build from source
 
 Requires Node.js 20 or newer.
@@ -82,6 +90,8 @@ scripts/    ffmpeg download, Windows dist, installer build, exe resource stampin
 ## Notes and limits
 
 - HEVC/H.265 plays directly when Windows has the HEVC decoder and a capable GPU; otherwise Lumora converts it live, which needs a reasonably fast CPU for 4K.
+- Phone and TV browsers: MP4/M4V/MOV/WebM files play directly; other files are converted on the fly. iPhone/iPad Safari may refuse converted streams, so MP4 files work best there.
+- Intro/recap detection needs at least two episodes of a season and looks at the first 10 minutes of each; it runs in the background at low priority and the result is cached.
 - Image-based subtitles inside files (PGS/VobSub on Blu-ray rips) aren't shown; text subtitles are.
 - During on-the-fly conversion, seeking far ahead restarts the conversion from that point (a second or two).
 - ffmpeg is used under the LGPL/GPL; its license is included next to the binaries.

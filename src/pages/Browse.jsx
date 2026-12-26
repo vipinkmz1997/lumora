@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { FolderPlus } from 'lucide-react';
 import { useApp, usePP, useProfile } from '../lib/store.js';
-import { continueWatching, isDone } from '../lib/derive.js';
+import { continueWatching, isDone, getProg } from '../lib/derive.js';
 import { shuffle, hashStr } from '../lib/format.js';
 import { Hero } from '../components/Hero.jsx';
 import { Row, Grid } from '../components/Row.jsx';
@@ -11,11 +11,11 @@ const day = Math.floor(Date.now() / 86400000);
 
 const it = (t, item) => ({ key: t.id + (item ? ':' + item.fileId : ''), title: t, item });
 
-function pickHero(list, pp, kind) {
+function pickHero(view, list, pp, kind) {
   const pool = list.filter((t) => t.backdrop && !t.missing);
   if (!pool.length) return list[0] || null;
   // Prefer things with a playable preview and rich artwork that haven't been finished.
-  const score = (t) => (t.previewFile ? 3 : 0) + (t.hasMeta ? 2 : 0) + (t.logo ? 1 : 0) - (pp.progress[t.files[0]] && isDone(pp.progress[t.files[0]]) ? 2 : 0) + (t.isNew ? 1 : 0);
+  const score = (t) => (t.previewFile ? 3 : 0) + (t.hasMeta ? 2 : 0) + (t.logo ? 1 : 0) - (isDone(getProg(view, pp, t.files[0])) ? 2 : 0) + (t.isNew ? 1 : 0);
   const best = Math.max(...pool.map(score));
   const top = pool.filter((t) => score(t) >= best - 1);
   return shuffle(top, sessionSeed + hashStr(kind))[0];
@@ -77,7 +77,7 @@ function buildRows(view, pp, profile, kind) {
   for (const t of list) if (t.year) { const d = Math.floor(t.year / 10) * 10; if (!decades.has(d)) decades.set(d, []); decades.get(d).push(t); }
   for (const [d, ts] of [...decades].sort((a, b) => b[0] - a[0])) if (ts.length >= 4) add('dec:' + d, `From the ${String(d).slice(2)}s`, ts.map((t) => it(t)));
 
-  const watchedAgain = list.filter((t) => t.files.every((f) => isDone(pp.progress[f])));
+  const watchedAgain = list.filter((t) => t.files.every((f) => isDone(getProg(view, pp, f))));
   if (watchedAgain.length >= 2) add('again', 'Watch it again', watchedAgain.map((t) => it(t)));
 
   add('picks', `Top picks for ${profile ? profile.name : 'you'}`, shuffle(list.filter((t) => !watchedIds.has(t.id)), day + 7 + hashStr(profile ? profile.id : '')).slice(0, 30).map((t) => it(t)));
@@ -95,8 +95,16 @@ export function Browse({ kind }) {
   const listKey = pp.myList.join(',') + '|' + Object.keys(pp.ratings).join(',') + '|' + Object.keys(pp.lastPlayed || {}).length;
   const ppRef = pp;
   const { rows, list } = useMemo(() => buildRows(view, ppRef, profile, kind), [view, kind, listKey, profile && profile.id, Math.floor(Date.now() / 60000)]); // eslint-disable-line
-  const hero = useMemo(() => pickHero(list, pp, kind), [list.length, kind, view]); // eslint-disable-line
+  const hero = useMemo(() => pickHero(view, list, pp, kind), [list.length, kind, view]); // eslint-disable-line
 
+  if (!list.length && profile && profile.kids) {
+    return (
+      <div className="page-empty">
+        <h2>Nothing to watch here yet</h2>
+        <p>A grown-up can choose which folders this profile shows: Manage profiles, then edit {profile.name}.</p>
+      </div>
+    );
+  }
   if (!list.length) {
     return (
       <div className="page-empty">

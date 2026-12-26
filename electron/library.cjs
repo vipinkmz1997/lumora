@@ -14,6 +14,24 @@ const SAMPLE_RE = /(^|[\s._-])(sample|trailer)([\s._-]|$)/i;
 const hash = (s) => crypto.createHash('sha1').update(s).digest('hex').slice(0, 16);
 const normPath = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
 
+// Content fingerprint: size + three 64 KB samples. Survives renames and moves, cheap to compute.
+async function fingerprint(file, size) {
+  const fh = await fsp.open(file, 'r');
+  try {
+    const CH = 65536;
+    const h = crypto.createHash('sha1');
+    h.update(String(size));
+    for (const pos of [0, Math.max(0, Math.floor(size / 2) - CH / 2), Math.max(0, size - CH)]) {
+      const b = Buffer.alloc(Math.min(CH, size));
+      const { bytesRead } = await fh.read(b, 0, b.length, pos);
+      h.update(b.subarray(0, bytesRead));
+    }
+    return h.digest('hex').slice(0, 20);
+  } finally {
+    await fh.close();
+  }
+}
+
 function limiter(n) {
   let active = 0;
   const q = [];
@@ -56,6 +74,7 @@ class Library extends EventEmitter {
     d.folders = d.folders || [];
     d.files = d.files || {};
     d.titleInfo = d.titleInfo || {};
+    d.aliases = d.aliases || {};
     this.titles = {};
     this.scanning = false;
     this.pendingRescan = false;
@@ -80,6 +99,7 @@ class Library extends EventEmitter {
     for (const [id, f] of Object.entries(d.files)) {
       files[id] = {
         id,
+        fp: f.fp || null,
         name: path.basename(f.path),
         path: f.path,
         size: f.size,
@@ -105,7 +125,7 @@ class Library extends EventEmitter {
         ready: !!f.probed,
       };
     }
-    return { folders: d.folders, files, titles: this.titles, progress: this.progress, tmdb: !!this.tmdbKey };
+    return { folders: d.folders, subfolders: this.subfolders || {}, files, titles: this.titles, aliases: d.aliases, progress: this.progress, tmdb: !!this.tmdbKey };
   }
 
   fileById(id) { return this.data.files[id]; }
@@ -249,6 +269,7 @@ class Library extends EventEmitter {
     this.setProgress({ phase: 'scanning', done: 0, total: 0, current: '' });
     const seen = new Set();
     const toProbe = [];
+    const subfolders = {};
     for (const root of d.folders) {
       let rootOk = true;
       try { await fsp.access(root); } catch (_) { rootOk = false; }
@@ -257,6 +278,11 @@ class Library extends EventEmitter {
         continue;
       }
       const { videos, subsByDir } = await this.walk(root);
+      try {
+        subfolders[root] = (await fsp.readdir(root, { withFileTypes: true }))
+          .filter((e) => e.isDirectory() && !e.name.startsWith('.') && !SKIP_DIRS.test(e.name))
+          .map((e) => path.join(root, e.name));
+      } catch (_) { subfolders[root] = []; }
       const perDir = new Map();
       const namesByDir = new Map();
       for (const v of videos) {
@@ -276,6 +302,7 @@ class Library extends EventEmitter {
         const cls = classify(v, root, { episodic: episodicDirs.has(path.dirname(v)) && path.dirname(v) !== root });
         const sidecars = this.findSidecars(v, subsByDir, perDir.get(path.dirname(v)));
         if (prev && prev.size === st.size && prev.mtime === Math.round(st.mtimeMs) && prev.probed) {
+          if (!prev.fp) { try { prev.fp = await fingerprint(v, st.size); } catch (_) {} }
           prev.cls = cls;
           prev.sidecars = sidecars;
           prev.root = root;
@@ -283,17 +310,32 @@ class Library extends EventEmitter {
           prev.missing = false;
           continue;
         }
+        let fp = null;
+        try { fp = await fingerprint(v, st.size); } catch (_) {}
         d.files[id] = {
-          id, path: v, root, size: st.size, mtime: Math.round(st.mtimeMs), cls, sidecars,
+          id, fp, path: v, root, size: st.size, mtime: Math.round(st.mtimeMs), cls, sidecars,
           addedAt: prev ? prev.addedAt : Date.now(), probed: false,
           thumb: prev && prev.thumb, backdrop: prev && prev.backdrop,
         };
         toProbe.push(id);
       }
     }
+    // Files that moved or were renamed keep their probe results and artwork (matched by fingerprint).
+    const goneByFp = new Map();
+    for (const [id, f] of Object.entries(d.files)) if (!seen.has(id) && f.fp && f.probed) goneByFp.set(f.fp, f);
+    for (let i = toProbe.length - 1; i >= 0; i--) {
+      const f = d.files[toProbe[i]];
+      const old = f && f.fp && goneByFp.get(f.fp);
+      if (!old) continue;
+      Object.assign(f, { probe: old.probe, thumb: old.thumb, backdrop: old.backdrop, addedAt: old.addedAt, probed: true });
+      old.thumb = null;
+      old.backdrop = null;
+      toProbe.splice(i, 1);
+    }
     for (const [id, f] of Object.entries(d.files)) {
       if (!seen.has(id)) { this.removeArtwork(f); delete d.files[id]; }
     }
+    this.subfolders = subfolders;
     this.rebuild();
     this.store.save();
     this.emitUpdate();
@@ -382,6 +424,7 @@ class Library extends EventEmitter {
           latestAt: Math.max(...files.map((f) => f.addedAt || 0)),
           meta: info.meta || null,
         };
+        info.fps = eps.map((f) => f.fp).filter(Boolean);
       } else {
         // Multiple versions of one movie: prefer the highest resolution, then size.
         files.sort((a, b) => ((b.probe && b.probe.height) || 0) - ((a.probe && a.probe.height) || 0) || b.size - a.size);
@@ -390,10 +433,32 @@ class Library extends EventEmitter {
           collection: first.cls.collection, fileId: files[0].id, versions: files.map((f) => f.id),
           addedAt, latestAt: addedAt, meta: info.meta || null,
         };
+        info.fps = files.map((f) => f.fp).filter(Boolean);
+      }
+      if (!info.seenAt) info.isNew = true;
+      info.seenAt = Date.now();
+      delete info.goneAt;
+    }
+    // A title that disappeared and one that appeared with the same files is a rename or move:
+    // remember the link so My List, ratings and progress follow it.
+    const now = Date.now();
+    const gone = Object.entries(d.titleInfo).filter(([id]) => !titles[id]);
+    for (const [gid, ginfo] of gone) {
+      if (!ginfo.goneAt) ginfo.goneAt = now;
+      const gset = new Set(ginfo.fps || []);
+      if (!gset.size) continue;
+      const match = Object.values(titles).find((t) => d.titleInfo[t.id].isNew && (d.titleInfo[t.id].fps || []).some((fp) => gset.has(fp)));
+      if (match) {
+        d.aliases[gid] = match.id;
+        for (const [k, v] of Object.entries(d.aliases)) if (v === gid) d.aliases[k] = match.id;
+        if (!d.titleInfo[match.id].meta && ginfo.meta) { d.titleInfo[match.id].meta = ginfo.meta; match.meta = ginfo.meta; }
+        delete d.titleInfo[gid];
       }
     }
-    // Forget info for titles that disappeared (keeps the store small).
-    for (const id of Object.keys(d.titleInfo)) if (!titles[id] && !d.titleInfo[id].keep) delete d.titleInfo[id];
+    for (const t of Object.values(titles)) delete d.titleInfo[t.id].isNew;
+    // Forget long-gone titles (keeps the store small); a removed drive can come back within 90 days.
+    for (const [id, info] of Object.entries(d.titleInfo)) if (info.goneAt && now - info.goneAt > 90 * 86400000) delete d.titleInfo[id];
+    for (const [k, v] of Object.entries(d.aliases)) if (!titles[v] && !d.titleInfo[v]) delete d.aliases[k];
     this.titles = titles;
   }
 

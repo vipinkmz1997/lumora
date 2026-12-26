@@ -1,7 +1,7 @@
 {
   "name": "lumora",
   "productName": "Lumora",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Lumora - a cinematic home for your local movies and series",
   "author": "Lumora",
   "main": "electron/main.cjs",
@@ -30,7 +30,8 @@
     "lucide-react": "^1.96.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "zustand": "^5.1.1"
+    "zustand": "^5.1.1",
+    "qrcode": "^1.5.4"
   },
   "build": {
     "appId": "app.lumora.player",
@@ -43,7 +44,7 @@
     "files": [
       "dist/**/*",
       "electron/**/*",
-      "!electron/autotest.cjs",
+      "!electron/autotest*.cjs",
       "build/icon.png",
       "package.json"
     ],

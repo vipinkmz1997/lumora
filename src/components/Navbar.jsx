@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Search, X, ChevronDown, Settings, Users, FolderPlus, RefreshCw, Loader2 } from 'lucide-react';
+import { Lock, Search, X, ChevronDown, Settings, Users, FolderPlus, RefreshCw, Loader2 } from 'lucide-react';
 import { useApp, useProfile } from '../lib/store.js';
 import { Logo, Avatar } from './Brand.jsx';
+import { PinPad } from '../pages/ProfileGate.jsx';
 
 const LINKS = [
   ['home', 'Home'],
@@ -21,6 +22,8 @@ export function Navbar() {
   const [solid, setSolid] = useState(false);
   const [searchOpen, setSearchOpen] = useState(!!query);
   const [menu, setMenu] = useState(false);
+  const [pinFor, setPinFor] = useState(null);
+  const kids = !!(profile && profile.kids);
   const inputRef = useRef(null);
   const menuTimer = useRef(null);
 
@@ -58,6 +61,7 @@ export function Navbar() {
   return (
     <header className={`nav ${solid ? 'is-solid' : ''} ${fullscreen ? 'is-full' : ''}`}>
       <div className="nav-left">
+        {kids && <span className="kids-chip">Kids</span>}
         <button className="nav-logo" onClick={() => useApp.getState().go('home')} aria-label="Lumora home"><Logo size={28} /></button>
         <nav className="nav-links">
           {LINKS.map(([id, label]) => (
@@ -99,10 +103,11 @@ export function Navbar() {
           <div className={`dropdown ${menu ? 'is-open' : ''}`}>
             <div className="dd-arrow" />
             {profiles.filter((p) => !profile || p.id !== profile.id).map((p) => (
-              <button key={p.id} className="dd-item" onClick={() => { setMenu(false); useApp.getState().selectProfile(p.id); }}>
-                <Avatar index={p.avatar} size={30} /> <span>{p.name}</span>
+              <button key={p.id} className="dd-item" onClick={() => { setMenu(false); if (p.pin) setPinFor(p); else useApp.getState().selectProfile(p.id); }}>
+                <Avatar index={p.avatar} size={30} /> <span>{p.name}</span>{p.pin && <Lock size={13} className="dd-lock" />}
               </button>
             ))}
+            {!kids && <>
             <button className="dd-item" onClick={() => { setMenu(false); useApp.setState({ manageProfiles: true }); useApp.getState().leaveProfile(); }}>
               <Users size={18} /> <span>Manage profiles</span>
             </button>
@@ -115,11 +120,13 @@ export function Navbar() {
             <button className="dd-item" onClick={() => { setMenu(false); useApp.getState().go('settings'); }}>
               <Settings size={18} /> <span>Settings</span>
             </button>
+            </>}
             <div className="dd-sep" />
             <button className="dd-item center" onClick={() => { setMenu(false); useApp.getState().leaveProfile(); }}>Switch profile</button>
           </div>
         </div>
       </div>
+      {pinFor && <PinPad profile={pinFor} onCancel={() => setPinFor(null)} onOk={() => { const p = pinFor; setPinFor(null); useApp.getState().selectProfile(p.id); }} />}
     </header>
   );
 }

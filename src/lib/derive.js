@@ -15,6 +15,12 @@ export function deriveView(lib) {
   const files = lib.files || {};
   const titles = {};
   const byFile = {};
+  const pkey = {};
+  const byFp = {};
+  for (const f of Object.values(files)) {
+    pkey[f.id] = f.fp || f.id;
+    if (f.fp && !byFp[f.fp]) byFp[f.fp] = f.id;
+  }
   const raw = Object.values(lib.titles || {});
   let baseline = Infinity;
   for (const f of Object.values(files)) if (f.addedAt && f.addedAt < baseline) baseline = f.addedAt;
@@ -71,7 +77,19 @@ export function deriveView(lib) {
     for (const f of fl) byFile[f.id] = t.id;
   }
   const list = Object.values(titles).sort((a, b) => a.name.localeCompare(b.name));
-  return { titles, list, byFile, files };
+  return { titles, list, byFile, files, pkey, byFp };
+}
+
+// Watch progress is keyed by each file's content fingerprint, so it survives renames and moves.
+export function getProg(view, pp, fileId) {
+  if (!pp || !pp.progress || !fileId) return undefined;
+  return pp.progress[(view.pkey && view.pkey[fileId]) || fileId] || pp.progress[fileId];
+}
+
+export function lastFileId(view, lp) {
+  if (!lp) return null;
+  if (lp.fp && view.byFp && view.byFp[lp.fp]) return view.byFp[lp.fp];
+  return lp.fileId;
 }
 
 export function episodeTitle(vm, f) {
@@ -105,22 +123,22 @@ export function resumeTarget(view, pp, titleId) {
   const t = view.titles[titleId];
   if (!t) return null;
   const last = pp && pp.lastPlayed && pp.lastPlayed[titleId];
-  const prog = (pp && pp.progress) || {};
   if (t.type === 'movie') {
     const fid = t.files[0];
-    const p = prog[fid];
+    const p = getProg(view, pp, fid);
     if (p && !isDone(p) && p.pos > 20) return { fileId: fid, start: p.pos, resume: true, pct: p.pos / p.dur };
     return { fileId: fid, start: 0, resume: false, pct: 0 };
   }
-  if (last && t.files.includes(last.fileId)) {
-    const p = prog[last.fileId];
-    if (p && !isDone(p) && p.pos > 15) return { fileId: last.fileId, start: p.pos, resume: true, pct: p.pos / p.dur };
+  const lastId = lastFileId(view, last);
+  if (lastId && t.files.includes(lastId)) {
+    const p = getProg(view, pp, lastId);
+    if (p && !isDone(p) && p.pos > 15) return { fileId: lastId, start: p.pos, resume: true, pct: p.pos / p.dur };
     if (p && isDone(p)) {
-      const n = nextFile(view, last.fileId);
+      const n = nextFile(view, lastId);
       if (n) return { fileId: n, start: 0, resume: true, next: true, pct: 0 };
       return { fileId: t.files[0], start: 0, resume: false, pct: 0, rewatch: true };
     }
-    return { fileId: last.fileId, start: 0, resume: true, pct: 0 };
+    return { fileId: lastId, start: 0, resume: true, pct: 0 };
   }
   // First episode that isn't Specials.
   const first = t.files.find((id) => view.files[id] && view.files[id].season !== 0) || t.files[0];
@@ -136,7 +154,7 @@ export function continueWatching(view, pp) {
     const r = resumeTarget(view, pp, tid);
     if (!r || r.rewatch) continue;
     if (t.type === 'movie' && !r.resume) continue;
-    const p = pp.progress[r.fileId];
+    const p = getProg(view, pp, r.fileId);
     out.push({ titleId: tid, fileId: r.fileId, pct: r.pct || 0, pos: p && !r.next ? p.pos : 0, dur: (p && p.dur) || (view.files[r.fileId] && view.files[r.fileId].duration) || 0, next: !!r.next, t: lp.t });
   }
   return out.sort((a, b) => b.t - a.t);

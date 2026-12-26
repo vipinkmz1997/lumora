@@ -4,7 +4,7 @@ import {
   Layers, MessageSquareText, Gauge, Check,
 } from 'lucide-react';
 import { useApp, useSettings } from '../lib/store.js';
-import { nextFile, episodeTitle, episodeOverview, isDone } from '../lib/derive.js';
+import { nextFile, episodeTitle, episodeOverview, isDone, getProg } from '../lib/derive.js';
 import { fmtTime, epLabel, fmtDuration } from '../lib/format.js';
 import { parseSubtitles, activeCues } from '../lib/subs.js';
 import { Img } from './Img.jsx';
@@ -39,7 +39,7 @@ function Player({ fileId, titleId, start, auto, chain = 0 }) {
 
   const initialStart = useMemo(() => {
     if (typeof start === 'number') return start;
-    const p = pp.progress[fileId];
+    const p = getProg(view, pp, fileId);
     return p && !isDone(p) && p.pos > 10 ? Math.max(0, p.pos - 3) : 0;
   }, []); // eslint-disable-line
 
@@ -72,6 +72,17 @@ function Player({ fileId, titleId, start, auto, chain = 0 }) {
   const [pausedLong, setPausedLong] = useState(false);
   const fullscreen = useApp((s) => s.fullscreen);
   const [overControls, setOverControls] = useState(false);
+  const [marks, setMarks] = useState(null);
+  const autoSkipped = useRef(new Set());
+
+  // Intro / recap markers (found in the background by comparing episodes).
+  useEffect(() => {
+    if (!title || title.type !== 'series') return;
+    let live = true;
+    window.lumora.getMarkers(fileId).then((m) => live && m && setMarks(m));
+    const off = window.lumora.onMarkers((m) => { if (m.fileId === fileId) setMarks(m); });
+    return () => { live = false; off(); };
+  }, [fileId]); // eslint-disable-line
 
   const src = useMemo(() => {
     if (!file) return null;
@@ -314,6 +325,22 @@ function Player({ fileId, titleId, start, auto, chain = 0 }) {
       if (title) setTimeout(() => useApp.getState().openModal(title.id), 120);
     }
   };
+
+  const segment = (() => {
+    if (!marks) return null;
+    if (marks.recap && time >= marks.recap[0] && time < marks.recap[1] - 1) return { kind: 'recap', label: 'Skip recap', end: marks.recap[1] };
+    if (marks.intro && time >= marks.intro[0] && time < marks.intro[1] - 1) return { kind: 'intro', label: 'Skip intro', end: marks.intro[1] };
+    return null;
+  })();
+  useEffect(() => {
+    if (!segment || autoSkipped.current.has(segment.kind)) return;
+    const auto = segment.kind === 'intro' ? settings.autoSkipIntro : settings.autoSkipRecap;
+    if (auto && !paused) {
+      autoSkipped.current.add(segment.kind);
+      seek(segment.end, false);
+      useApp.getState().notify(segment.kind === 'intro' ? 'Skipped the intro' : 'Skipped the recap', 1600);
+    }
+  }, [segment && segment.kind]); // eslint-disable-line
 
   // Next-episode card near the end credits.
   const creditsWindow = clamp(dur * 0.035, 20, 75);
@@ -574,6 +601,12 @@ function Player({ fileId, titleId, start, auto, chain = 0 }) {
         {menu === 'episodes' && <EpisodesMenu title={title} currentId={fileId} onPick={(id) => { setMenu(null); useApp.getState().play(id, { start: 0 }); }} />}
       </div>
 
+      {segment && !error && !menu && (
+        <button className={`skip-btn ${ui ? 'lift' : ''}`} onClick={() => { autoSkipped.current.add(segment.kind); seek(segment.end); }}>
+          {segment.label}
+        </button>
+      )}
+
       {showNext && !stillWatching && (
         <div className="next-card">
           <div className="nc-thumb"><Img src={nextF.thumb} alt="" fallbackText={episodeTitle(title, nextF)} /></div>
@@ -641,7 +674,7 @@ function EpisodesMenu({ title, currentId, onPick }) {
       </div>
       <div className="pme-list" ref={listRef}>
         {files.filter((f) => f.season === season).map((f) => {
-          const p = pp.progress[f.id];
+          const p = getProg(view, pp, f.id);
           const pct = p ? (isDone(p) ? 1 : p.pos / p.dur) : 0;
           return (
             <button key={f.id} className={`pme-ep ${f.id === currentId ? 'is-current' : ''}`} onClick={() => onPick(f.id)}>

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Play, Plus, Check, ThumbsUp, ThumbsDown, Heart, Volume2, VolumeX, FolderOpen, ChevronDown, CheckCircle2, Circle } from 'lucide-react';
 import { useApp, usePP, useSettings } from '../lib/store.js';
-import { resumeTarget, similarTitles, episodeTitle, episodeOverview, isDone } from '../lib/derive.js';
+import { resumeTarget, similarTitles, episodeTitle, episodeOverview, isDone, getProg } from '../lib/derive.js';
 import { fmtDuration, fmtSize, epLabel, fmtRemaining } from '../lib/format.js';
 import { Img } from './Img.jsx';
 import { PreviewVideo } from './Preview.jsx';
@@ -51,7 +51,7 @@ function Modal({ titleId, closing }) {
   const rf = r && view.files[r.fileId];
   const inList = pp.myList.includes(t.id);
   const rating = pp.ratings[t.id];
-  const prog = rf && pp.progress[rf.id];
+  const prog = rf && getProg(view, pp, rf.id);
   const mainFile = view.files[t.files[0]];
 
   const close = () => useApp.getState().closeModal();
@@ -155,8 +155,8 @@ function Modal({ titleId, closing }) {
             <div className="about-actions">
               <button className="btn btn-ghost sm" onClick={() => window.lumora.reveal(t.files[0])}><FolderOpen size={16} /> Show in folder</button>
               {t.type === 'movie' && (
-                <button className="btn btn-ghost sm" onClick={() => useApp.getState().markWatched(t.files, !isDone(pp.progress[t.files[0]]))}>
-                  {isDone(pp.progress[t.files[0]]) ? <><Circle size={16} /> Mark as unwatched</> : <><CheckCircle2 size={16} /> Mark as watched</>}
+                <button className="btn btn-ghost sm" onClick={() => useApp.getState().markWatched(t.files, !isDone(getProg(view, pp, t.files[0])))}>
+                  {isDone(getProg(view, pp, t.files[0])) ? <><Circle size={16} /> Mark as unwatched</> : <><CheckCircle2 size={16} /> Mark as watched</>}
                 </button>
               )}
             </div>
@@ -203,7 +203,7 @@ function Episodes({ t, pp, currentId }) {
       </div>
       <div className="ep-list">
         {eps.map((f, i) => {
-          const p = pp.progress[f.id];
+          const p = getProg(view, pp, f.id);
           const pct = p ? (isDone(p) ? 1 : p.pos / p.dur) : 0;
           return (
             <button key={f.id} className={`ep ${f.id === currentId ? 'is-current' : ''}`} onClick={() => useApp.getState().play(f.id, { start: p && !isDone(p) ? p.pos : 0 })}>

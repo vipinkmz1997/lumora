@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { FolderPlus, Trash2, RefreshCw, KeyRound, Check, Loader2, HardDrive, Info, Keyboard, Sparkles, Film } from 'lucide-react';
+import { FolderPlus, Trash2, RefreshCw, KeyRound, Check, Loader2, HardDrive, Info, Keyboard, Sparkles, Film, Download, Upload, Tv, ShieldCheck, AlertTriangle } from 'lucide-react';
+import QRCode from 'qrcode';
 import { useApp, useSettings } from '../lib/store.js';
 
 function Toggle({ value, onChange, label, hint }) {
@@ -102,6 +103,8 @@ export function SettingsPage() {
         <Toggle label="Previews start with sound" value={settings.previewSound} onChange={(v) => set({ previewSound: v })} />
         <Toggle label="Autoplay next episode" hint="Starts the next episode a few seconds after the credits begin." value={settings.autoplayNext} onChange={(v) => set({ autoplayNext: v })} />
         <Toggle label="Open the player in full screen" value={settings.playerFullscreen} onChange={(v) => set({ playerFullscreen: v })} />
+        <Toggle label="Skip intros automatically" hint="Lumora finds the opening that episodes share. Otherwise a Skip intro button appears." value={settings.autoSkipIntro} onChange={(v) => set({ autoSkipIntro: v })} />
+        <Toggle label="Skip recaps automatically" hint="Jumps past “previously on” scenes taken from the episode before." value={settings.autoSkipRecap} onChange={(v) => set({ autoSkipRecap: v })} />
         <div className="choice-row">
           <span><b>Subtitle size</b></span>
           <div className="seg">
@@ -115,6 +118,9 @@ export function SettingsPage() {
           </div>
         </div>
       </section>
+
+      <LanSection settings={settings} set={set} />
+      <BackupSection />
 
       <section className="set-card">
         <h2><Sparkles size={20} /> Appearance</h2>
@@ -141,5 +147,103 @@ export function SettingsPage() {
         </div>
       </section>
     </div>
+  );
+}
+
+function LanSection({ settings, set }) {
+  const lan = useApp((s) => s.lan);
+  const [qr, setQr] = useState(null);
+  const [port, setPort] = useState(String(settings.lanPort || 8484));
+  const [busy, setBusy] = useState(false);
+  const url = lan.urls && lan.urls[0];
+
+  useEffect(() => {
+    if (!url) { setQr(null); return; }
+    QRCode.toDataURL(url, { margin: 1, width: 180, color: { dark: '#0b0b12', light: '#ffffff' } }).then(setQr).catch(() => setQr(null));
+  }, [url]);
+
+  const toggle = async (on) => {
+    setBusy(true);
+    const p = Math.max(1024, Math.min(65535, parseInt(port, 10) || 8484));
+    set({ lanEnabled: on, lanPort: p });
+    const st = await window.lumora.lanSet(on, p);
+    useApp.setState({ lan: st });
+    if (on && st.error) set({ lanEnabled: false });
+    setBusy(false);
+  };
+
+  return (
+    <section className="set-card">
+      <h2><Tv size={20} /> Watch on other devices</h2>
+      <p className="dim">Stream your library to a phone, tablet or TV browser on the same home Wi-Fi. It’s off until you turn it on, and each device has to enter the pairing code below once.</p>
+      <Toggle label="Allow devices on my home network" hint={lan.running ? `On, at port ${lan.port}` : 'Off'} value={!!lan.running} onChange={(v) => !busy && toggle(v)} />
+      {!lan.running && (
+        <div className="choice-row">
+          <span><b>Port</b><em>Change it only if another program already uses 8484.</em></span>
+          <input className="port-input" value={port} inputMode="numeric" onChange={(e) => setPort(e.target.value.replace(/\D/g, '').slice(0, 5))} />
+        </div>
+      )}
+      {lan.error && <p className="err"><AlertTriangle size={15} /> {lan.error}</p>}
+      {lan.running && (
+        <div className="lan-box">
+          {qr && <img className="lan-qr" src={qr} alt="QR code with the address to open" />}
+          <div className="lan-info">
+            <span className="label">On your phone or TV, open</span>
+            {lan.urls.length ? lan.urls.map((u) => <code key={u} className="lan-url">{u}</code>) : <p className="warn small">This computer doesn’t seem to be on a home network right now.</p>}
+            <span className="label">Pairing code</span>
+            <div className="lan-code">{lan.code}</div>
+            <div className="set-actions">
+              <button className="btn btn-glass sm" onClick={async () => useApp.setState({ lan: await window.lumora.lanNewCode() })}><RefreshCw size={15} /> New code</button>
+              {lan.devices && lan.devices.length > 0 && (
+                <button className="btn btn-glass sm" onClick={async () => { useApp.setState({ lan: await window.lumora.lanForget() }); useApp.getState().notify('All devices will need the pairing code again'); }}><Trash2 size={15} /> Forget {lan.devices.length} paired device{lan.devices.length > 1 ? 's' : ''}</button>
+              )}
+            </div>
+            <p className="dim small"><ShieldCheck size={14} /> Only devices on your home network are answered. Locked profiles still ask for their PIN, and kids profiles still see only their folders. The first time, Windows may ask whether Lumora can use the network: choose Private networks.</p>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function BackupSection() {
+  const [pending, setPending] = useState(null);
+  const [msg, setMsg] = useState(null);
+  const doExport = async () => {
+    const r = await useApp.getState().exportBackup();
+    if (r && r.ok) setMsg({ ok: true, text: `Saved to ${r.path}` });
+  };
+  const pick = async () => {
+    setMsg(null);
+    const r = await window.lumora.importBackup();
+    if (!r.ok) { if (r.error) setMsg({ ok: false, text: r.error }); return; }
+    const b = r.backup;
+    const progress = Object.values(b.state.perProfile || {}).reduce((a, pp) => a + Object.keys(pp.progress || {}).length, 0);
+    setPending({ backup: b, name: r.name, profiles: b.state.profiles.length, progress, date: b.exportedAt ? new Date(b.exportedAt).toLocaleString() : '' });
+  };
+  const restore = async () => {
+    const added = await useApp.getState().restoreBackup(pending.backup);
+    setPending(null);
+    useApp.getState().notify(`Backup restored${added ? `, and ${added} folder${added > 1 ? 's' : ''} re-added` : ''}`, 3500);
+  };
+  return (
+    <section className="set-card">
+      <h2><Download size={20} /> Backup and restore</h2>
+      <p className="dim">Save your profiles, My List, ratings, watch progress and settings to one file, then load it on another computer. Progress follows the video files themselves, so it carries over even if they live in different folders.</p>
+      <div className="set-actions">
+        <button className="btn btn-play sm" onClick={doExport}><Download size={16} /> Back up now</button>
+        <button className="btn btn-glass sm" onClick={pick}><Upload size={16} /> Restore from a backup</button>
+      </div>
+      {msg && <p className={msg.ok ? 'ok small' : 'err small'}>{msg.text}</p>}
+      {pending && (
+        <div className="confirm-box">
+          <p><b>Restore {pending.name}?</b> It has {pending.profiles} profile{pending.profiles > 1 ? 's' : ''} and {pending.progress} watch-progress entr{pending.progress === 1 ? 'y' : 'ies'}{pending.date ? `, saved ${pending.date}` : ''}. It replaces the profiles, lists and progress on this computer.</p>
+          <div className="set-actions">
+            <button className="btn btn-play sm" onClick={restore}>Replace and restore</button>
+            <button className="btn btn-glass sm" onClick={() => setPending(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+    </section>
   );
 }
