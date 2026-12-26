@@ -1,0 +1,121 @@
+{
+  "name": "lumora",
+  "productName": "Lumora",
+  "version": "1.0.0",
+  "description": "Lumora - a cinematic home for your local movies and series",
+  "author": "Lumora",
+  "main": "electron/main.cjs",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently -k \"vite\" \"wait-on tcp:5173 && cross-env VITE_DEV_SERVER_URL=http://localhost:5173 electron .\"",
+    "build": "vite build",
+    "start": "vite build && electron .",
+    "fetch-ffmpeg": "node scripts/fetch-ffmpeg.mjs",
+    "dist": "vite build && node scripts/fetch-ffmpeg.mjs win32 x64 && node scripts/dist-win.mjs",
+    "dist:linux": "vite build && node scripts/fetch-ffmpeg.mjs linux x64 && electron-builder --linux",
+    "dist:mac": "vite build && node scripts/fetch-ffmpeg.mjs darwin arm64 && electron-builder --mac"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.4.0",
+    "concurrently": "^10.1.0",
+    "cross-env": "^10.1.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "resedit": "^3.1.1",
+    "vite": "^8.4.6",
+    "wait-on": "^9.5.1",
+    "@fontsource-variable/inter": "^6.0.0",
+    "@fontsource-variable/outfit": "^6.0.0",
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zustand": "^5.1.1"
+  },
+  "build": {
+    "appId": "app.lumora.player",
+    "productName": "Lumora",
+    "copyright": "Lumora",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "!electron/autotest.cjs",
+      "build/icon.png",
+      "package.json"
+    ],
+    "asar": true,
+    "afterPack": "scripts/after-pack.cjs",
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": false,
+      "artifactName": "${productName}-${version}-win-${arch}.${ext}",
+      "extraResources": [
+        {
+          "from": "resources/bin/win32",
+          "to": "bin",
+          "filter": [
+            "**/*"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Lumora",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "artifactName": "${productName}-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "${productName}-Portable-${version}.${ext}"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "icon": "build/icon.png",
+      "category": "AudioVideo",
+      "extraResources": [
+        {
+          "from": "resources/bin/linux",
+          "to": "bin",
+          "filter": [
+            "**/*"
+          ]
+        }
+      ]
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "icon": "build/icon.png",
+      "category": "public.app-category.entertainment",
+      "extraResources": [
+        {
+          "from": "resources/bin/darwin",
+          "to": "bin",
+          "filter": [
+            "**/*"
+          ]
+        }
+      ]
+    }
+  }
+}

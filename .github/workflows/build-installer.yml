@@ -1,0 +1,83 @@
+name: Build Windows installer
+
+# Rebuilds installer/Lumora-Setup.exe whenever the app's code changes on main.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'installer/**'
+      - '**/*.md'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-installer
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+        with:
+          lfs: false # the old installer isn't needed to build a new one
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build the app
+        run: npm run build
+
+      - name: Download ffmpeg for Windows
+        run: node scripts/fetch-ffmpeg.mjs win32 x64
+
+      - name: Package the installer
+        run: npx electron-builder --win nsis --x64 --publish never
+
+      - name: Copy the installer into installer/
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem release -Filter 'Lumora-Setup-*.exe' | Select-Object -First 1
+          if (-not $setup) { throw 'No installer was produced' }
+          New-Item -ItemType Directory -Force installer | Out-Null
+          Copy-Item $setup.FullName installer/Lumora-Setup.exe -Force
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          @(
+            "Lumora $version",
+            "Built from commit $env:GITHUB_SHA",
+            "Built at $((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm')) UTC",
+            "Size $([math]::Round($setup.Length / 1MB, 1)) MB"
+          ) | Set-Content installer/VERSION.txt
+
+      - name: Commit the new installer
+        shell: bash
+        env:
+          GIT_LFS_SKIP_SMUDGE: '1'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git lfs install --local
+          git add .gitattributes installer/
+          if git diff --cached --quiet; then
+            echo "Installer unchanged"
+            exit 0
+          fi
+          git commit -m "Update installer for ${GITHUB_SHA::7} [skip ci]"
+          git pull --rebase origin main
+          git push origin HEAD:main
+
+      - name: Keep a copy as a workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lumora-Setup
+          path: installer/Lumora-Setup.exe
+          retention-days: 14
