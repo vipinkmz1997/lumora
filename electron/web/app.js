@@ -147,7 +147,7 @@
 
   function card(t, extra) {
     const img = (extra && extra.thumb) || t.thumb;
-    return h('button', { class: 'card', onclick: () => (extra && extra.play ? play(t, extra.file, extra.start) : details(t)) },
+    return h('button', { class: 'card', onclick: () => (extra && extra.play ? startPlay(t, extra.file, extra.start) : details(t)) },
       h('span', { class: 'card-img' },
         img ? h('img', { src: img, alt: '', loading: 'lazy', decoding: 'async' }) : h('span', { class: 'ph' }),
         t.logo ? h('img', { class: 'card-logo', src: t.logo, alt: '' }) : h('span', { class: 'card-title', text: t.name }),
@@ -161,6 +161,7 @@
 
   async function home() {
     document.onkeydown = null;
+    unmountRemoteBar();
     try { lib = await api('/api/library' + q()); }
     catch (e) { if (e.status === 403) return profilesScreen(); throw e; }
     const titles = lib.titles.slice().sort((a, b) => a.name.localeCompare(b.name));
@@ -194,8 +195,11 @@
         Object.keys(cols).sort().filter((c) => cols[c].length > 1).map((c) => row(c, cols[c].map((t) => card(t)))),
         !titles.length ? h('p', { class: 'empty', text: lib.profile.kids ? 'Nothing to watch here yet. A grown-up can pick folders for this profile in Lumora on the computer.' : 'Your library is empty. Add folders in Lumora on your computer.' }) : null));
     show(h('div', { class: 'page' },
-      h('header', { class: 'top' }, logo(), search, h('button', { class: 'me', onclick: profilesScreen, 'aria-label': 'Switch profile' }, avatar(lib.profile, 34))),
+      h('header', { class: 'top' }, logo(), search,
+        h('button', { class: 'pc-toggle' + (remoteOn ? ' on' : ''), onclick: toggleRemote, 'aria-pressed': remoteOn ? 'true' : 'false', text: remoteOn ? '🖥  Controlling PC' : '🖥  Control PC' }),
+        h('button', { class: 'me', onclick: profilesScreen, 'aria-label': 'Switch profile' }, avatar(lib.profile, 34))),
       results, body));
+    if (remoteOn) mountRemoteBar();
   }
 
   function heroEl(t) {
@@ -207,7 +211,7 @@
         t.logo ? h('img', { class: 'hero-logo', src: t.logo, alt: t.name }) : h('h1', { text: t.name }),
         h('p', { class: 'meta', text: [t.year, t.type === 'series' ? t.files.length + ' episodes' : dur(t.files[0].duration)].filter(Boolean).join(' · ') }),
         h('div', { class: 'actions' },
-          h('button', { class: 'btn primary', onclick: () => play(t, r.file, r.start), text: '▶  ' + (r.start || r.next ? (t.type === 'series' ? (r.next ? 'Play ' : 'Resume ') + epLabel(r.file) : 'Resume') : 'Play') }),
+          h('button', { class: 'btn primary', onclick: () => startPlay(t, r.file, r.start), text: (remoteOn ? '▶  On PC: ' : '▶  ') + (r.start || r.next ? (t.type === 'series' ? (r.next ? 'Play ' : 'Resume ') + epLabel(r.file) : 'Resume') : 'Play') }),
           h('button', { class: 'btn ghost', onclick: () => details(t), text: 'More info' }))));
   }
 
@@ -218,7 +222,7 @@
     const seasons = [...new Set(t.files.map((f) => f.season))];
     let season = r.file.season;
     const eps = h('div', { class: 'eps' });
-    const paintEps = () => eps.replaceChildren(...t.files.filter((f) => f.season === season).map((f) => h('button', { class: 'ep', onclick: () => play(t, f, f.progress && !isDone(f.progress) ? f.progress.pos : 0) },
+    const paintEps = () => eps.replaceChildren(...t.files.filter((f) => f.season === season).map((f) => h('button', { class: 'ep', onclick: () => { if (remoteOn) close(); startPlay(t, f, f.progress && !isDone(f.progress) ? f.progress.pos : 0); } },
       h('span', { class: 'ep-img' }, f.thumb ? h('img', { src: f.thumb, alt: '', loading: 'lazy' }) : null,
         f.progress ? h('span', { class: 'bar' }, h('i', { style: 'width:' + (isDone(f.progress) ? 100 : (f.progress.pos / f.progress.dur) * 100) + '%' })) : null),
       h('span', { class: 'ep-text' }, h('b', { text: f.episode + '. ' + f.title }), h('em', { text: dur(f.duration) }), f.overview ? h('small', { text: f.overview }) : null))));
@@ -236,7 +240,7 @@
           t.logo ? h('img', { class: 'sheet-logo', src: t.logo, alt: t.name }) : h('h1', { text: t.name })),
         h('div', { class: 'sheet-body' },
           h('div', { class: 'actions' },
-            h('button', { class: 'btn primary', onclick: () => { close(); play(t, r.file, r.start); }, text: '▶  ' + (r.start ? 'Resume' : 'Play') + (t.type === 'series' ? ' ' + epLabel(r.file) : '') }),
+            h('button', { class: 'btn primary', onclick: () => { close(); startPlay(t, r.file, r.start); }, text: (remoteOn ? '▶  Play on PC' : '▶  ' + (r.start ? 'Resume' : 'Play')) + (t.type === 'series' ? ' ' + epLabel(r.file) : '') }),
             listBtn),
           h('p', { class: 'meta', text: [t.rating ? '★ ' + t.rating : null, t.year, t.type === 'series' ? t.files.length + ' episodes' : dur(t.files[0].duration), t.genres.slice(0, 3).join(', ')].filter(Boolean).join(' · ') }),
           t.overview ? h('p', { text: t.overview }) : null,
@@ -248,8 +252,122 @@
     document.body.append(sheet);
   }
 
+  // ---------- phone remote (opt-in; normal streaming on this device is unchanged) ----------
+  let remoteOn = localStorage.getItem('lumora.remote') === '1';
+  let remotePoll = null;
+  let remoteBar = null;
+  let remoteNow = null;
+  let toastT = null;
+
+  function toast(text) {
+    let t = document.querySelector('.toast');
+    if (!t) { t = h('div', { class: 'toast' }); document.body.append(t); }
+    t.textContent = text;
+    t.classList.add('on');
+    clearTimeout(toastT);
+    toastT = setTimeout(() => t.classList.remove('on'), 2200);
+  }
+  const cmd = (name, extra) => api('/api/remote/cmd' + q(), Object.assign({ cmd: name }, extra || {})).catch((e) => toast(e.message));
+
+  function startPlay(t, f, start) {
+    if (!remoteOn) return play(t, f, start);
+    cmd('playFile', { fileId: f.id, start: start || 0 }).then(() => toast('Playing on the PC: ' + t.name + (t.type === 'series' ? ' ' + epLabel(f) : '')));
+  }
+
+  async function toggleRemote() {
+    if (remoteOn) { setRemote(false); return; }
+    let r;
+    try { r = await api('/api/remote/request' + q(), {}); } catch (e) { toast(e.message); return; }
+    if (r.status === 'allowed') return setRemote(true);
+    if (r.status === 'denied') return toast('The PC said no. Try again in a minute.');
+    waitForApproval();
+  }
+  function waitForApproval() {
+    let stop = false;
+    const box = h('div', { class: 'sheet-root' }, h('div', { class: 'center wait' },
+      h('div', { class: 'spin static' }),
+      h('h1', { text: 'Check your PC' }),
+      h('p', { class: 'dim', text: 'Lumora is asking on the computer whether this device may control it. Click Allow there.' }),
+      h('button', { class: 'btn ghost', text: 'Cancel', onclick: () => { stop = true; box.remove(); } })));
+    document.body.append(box);
+    const tick = async () => {
+      if (stop) return;
+      try {
+        const st = await api('/api/remote/state' + q());
+        if (st.status === 'allowed') { box.remove(); setRemote(true); toast('You’re now controlling the PC'); return; }
+        if (st.status === 'denied' || st.status === 'none') { box.remove(); toast('The PC didn’t allow it'); return; }
+      } catch (_) {}
+      setTimeout(tick, 1200);
+    };
+    tick();
+  }
+  function setRemote(on) {
+    remoteOn = on;
+    localStorage.setItem('lumora.remote', on ? '1' : '0');
+    home();
+  }
+
+  function mountRemoteBar() {
+    clearInterval(remotePoll);
+    if (remoteBar) remoteBar.remove();
+    const title = h('b', { text: 'Connecting…' });
+    const sub = h('span', { class: 'rb-sub' });
+    const fill = h('i');
+    const timeEl = h('span', { class: 'rb-time' });
+    const ppBtn = h('button', { class: 'rb-pp', text: '▶', onclick: () => cmd('toggle'), 'aria-label': 'Play or pause' });
+    const skipBtn = h('button', { class: 'rb-skip', style: 'display:none', onclick: () => cmd('skip') });
+    const seekEl = h('div', { class: 'rb-seek', onclick: (e) => { if (!remoteNow || !remoteNow.duration) return; const r = seekEl.getBoundingClientRect(); cmd('seekTo', { value: ((e.clientX - r.left) / r.width) * remoteNow.duration }); } }, fill);
+    const subsBtn = h('button', { onclick: () => cmd('subs'), text: 'CC' });
+    const nextBtn = h('button', { onclick: () => cmd('next'), text: 'Next ⏭' });
+    const muteBtn = h('button', { onclick: () => cmd('mute'), text: '🔇' });
+    const controls = h('div', { class: 'rb-ctl' },
+      h('button', { onclick: () => cmd('seekBy', { value: -10 }), text: '↺ 10' }),
+      ppBtn,
+      h('button', { onclick: () => cmd('seekBy', { value: 10 }), text: '10 ↻' }),
+      h('button', { onclick: () => cmd('volumeBy', { value: -10 }), text: 'Vol −' }),
+      h('button', { onclick: () => cmd('volumeBy', { value: 10 }), text: 'Vol +' }),
+      muteBtn, subsBtn, nextBtn,
+      h('button', { onclick: () => cmd('fullscreen'), text: '⛶' }),
+      h('button', { class: 'rb-stop', onclick: () => cmd('stop'), text: '■ Stop' }));
+    remoteBar = h('div', { class: 'remote-bar' },
+      h('div', { class: 'rb-head' }, h('span', { class: 'rb-dot' }), h('div', { class: 'rb-text' }, title, sub), skipBtn),
+      seekEl, timeEl, controls);
+    document.body.append(remoteBar);
+    document.body.classList.add('has-remote');
+    const paint = (now) => {
+      remoteNow = now;
+      const playing = now && now.active;
+      remoteBar.classList.toggle('idle', !playing);
+      title.textContent = playing ? now.name : 'Nothing is playing on the PC';
+      sub.textContent = playing ? (now.episode || '') + (now.paused ? (now.episode ? ' · ' : '') + 'Paused' : '') : 'Pick a title below and it starts on the PC.';
+      ppBtn.textContent = playing && !now.paused ? '❚❚' : '▶';
+      fill.style.width = playing && now.duration ? (now.time / now.duration) * 100 + '%' : '0';
+      timeEl.textContent = playing ? fmt(now.time) + ' / ' + fmt(now.duration) + '  ·  Volume ' + now.volume + '%  ·  Subtitles ' + now.subtitles : '';
+      nextBtn.style.display = playing && now.hasNext ? '' : 'none';
+      muteBtn.textContent = playing && now.muted ? '🔈 Unmute' : '🔇';
+      if (playing && now.skip) { skipBtn.textContent = now.skip; skipBtn.style.display = ''; } else skipBtn.style.display = 'none';
+      controls.style.display = playing ? '' : 'none';
+    };
+    const tick = async () => {
+      try {
+        const st = await api('/api/remote/state' + q());
+        if (st.status !== 'allowed') { clearInterval(remotePoll); remoteBar.remove(); document.body.classList.remove('has-remote'); remoteOn = false; localStorage.setItem('lumora.remote', '0'); toast('Remote control was turned off on the PC'); home(); return; }
+        paint(st.now);
+      } catch (_) {}
+    };
+    tick();
+    remotePoll = setInterval(tick, 1000);
+  }
+  function unmountRemoteBar() {
+    clearInterval(remotePoll);
+    if (remoteBar) remoteBar.remove();
+    remoteBar = null;
+    document.body.classList.remove('has-remote');
+  }
+
   // ---------- player ----------
   function play(t, f, start) {
+    unmountRemoteBar();
     const files = t.files;
     const idx = files.indexOf(f);
     const next = t.type === 'series' ? files[idx + 1] : null;

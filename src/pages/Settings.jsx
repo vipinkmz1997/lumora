@@ -198,7 +198,19 @@ function LanSection({ settings, set }) {
                 <button className="btn btn-glass sm" onClick={async () => { useApp.setState({ lan: await window.lumora.lanForget() }); useApp.getState().notify('All devices will need the pairing code again'); }}><Trash2 size={15} /> Forget {lan.devices.length} paired device{lan.devices.length > 1 ? 's' : ''}</button>
               )}
             </div>
-            <p className="dim small"><ShieldCheck size={14} /> Only devices on your home network are answered. Locked profiles still ask for their PIN, and kids profiles still see only their folders. The first time, Windows may ask whether Lumora can use the network: choose Private networks.</p>
+            {lan.devices && lan.devices.length > 0 && (
+              <div className="lan-devices">
+                <span className="label">Paired devices</span>
+                {lan.devices.map((d) => (
+                  <div className="lan-dev" key={d.id}>
+                    <span>{d.name}</span>
+                    <em>{d.remote ? 'Can control this PC' : 'Streams only'}</em>
+                    {d.remote && <button className="btn btn-glass sm" onClick={async () => useApp.setState({ lan: await window.lumora.revokeRemote(d.id) })}>Stop remote</button>}
+                  </div>
+                ))}
+              </div>
+            )}
+            <p className="dim small"><ShieldCheck size={14} /> Only devices on your home network are answered. Locked profiles still ask for their PIN, kids profiles still see only their folders, and a phone can control this PC only after you allow it here. The first time, Windows may ask whether Lumora can use the network: choose Private networks.</p>
           </div>
         </div>
       )}

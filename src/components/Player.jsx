@@ -354,6 +354,61 @@ function Player({ fileId, titleId, start, auto, chain = 0 }) {
   }, [showNext, paused, settings.autoplayNext]);
   useEffect(() => { if (countdown === 0) playNext(true); }, [countdown, playNext]);
 
+  // ---------- phone remote ----------
+  const live = useRef({});
+  live.current = {
+    active: true,
+    titleId,
+    name: title ? title.name : '',
+    episode: title && title.type === 'series' && file ? `${epLabel(file)} · ${episodeTitle(title, file)}` : '',
+    thumb: file && file.thumb ? file.thumb.replace(/^lumora:\/\/img\//, '/img/') : null,
+    time: Math.round(time * 10) / 10,
+    duration: Math.round(dur * 10) / 10,
+    paused,
+    volume: Math.round((muted ? 0 : volume) * 100),
+    muted,
+    subtitles: subKey && file ? (file.subs.find((x) => x.key === subKey) || {}).label || 'On' : 'Off',
+    hasNext: !!nextId,
+    skip: segment ? segment.label : null,
+    fullscreen,
+  };
+  useEffect(() => {
+    const push = () => window.lumora.remoteState(live.current);
+    push();
+    const iv = setInterval(push, 1000);
+    return () => { clearInterval(iv); window.lumora.remoteState({ active: false }); };
+  }, []);
+  useEffect(() => {
+    const on = (e) => {
+      const c = e.detail || {};
+      const v = vref.current;
+      chainRef.current = 0;
+      switch (c.cmd) {
+        case 'toggle': togglePlay(); break;
+        case 'play': if (v && v.paused) togglePlay(); break;
+        case 'pause': if (v && !v.paused) togglePlay(); break;
+        case 'seekBy': if (typeof c.value === 'number') skip(Math.max(-600, Math.min(600, c.value))); break;
+        case 'seekTo': if (typeof c.value === 'number') seek(c.value); break;
+        case 'volume': if (typeof c.value === 'number') setVol(c.value / 100); break;
+        case 'volumeBy': if (typeof c.value === 'number') { setVol((muted ? 0 : volume) + c.value / 100); doFlash('vol'); } break;
+        case 'mute': toggleMute(); break;
+        case 'next': if (nextId) playNext(false); break;
+        case 'subs': {
+          const opts = [null, ...file.subs.map((x) => x.key)];
+          chooseSub(opts[(opts.indexOf(subKey) + 1) % opts.length]);
+          break;
+        }
+        case 'fullscreen': toggleFs(); break;
+        case 'skip': if (segment) { autoSkipped.current.add(segment.kind); seek(segment.end); } break;
+        case 'stop': close(); break;
+        default:
+      }
+      poke();
+    };
+    window.addEventListener('lumora-remote', on);
+    return () => window.removeEventListener('lumora-remote', on);
+  });
+
   // ---------- keyboard ----------
   useEffect(() => {
     const key = (e) => {

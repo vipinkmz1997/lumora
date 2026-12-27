@@ -685,3 +685,8 @@ p.err, p.warn { display: flex; align-items: center; gap: 6px; }
 }
 .skip-btn:hover { background: #fff; color: #0b0b10; }
 .skip-btn.lift { bottom: 140px; }
+.lan-devices { display: grid; gap: 6px; margin-top: 6px; }
+.lan-dev { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 8px; background: #15151e; font-size: 14px; }
+.lan-dev em { font-style: normal; color: var(--dim); font-size: 13px; margin-right: auto; }
+.remote-ask .ra-icon { width: 72px; height: 72px; border-radius: 18px; display: grid; place-items: center; background: var(--grad); }
+.remote-ask .ra-text { max-width: 380px; text-align: center; line-height: 1.5; margin: 0 0 8px; }

@@ -51,6 +51,16 @@ Top-level folders such as `Anime`, `Kids` or `Documentaries` become their own ro
 - **Skip intro and Skip recap.** Lumora compares episodes of a season in the background to find the shared opening, and the "previously on" scenes reused from the episode before. A button appears at the right moment; both can be skipped automatically in *Settings > Playback*.
 - **Watch on other devices** (*Settings > Watch on other devices*): stream to any phone, tablet or TV browser on your home Wi-Fi. It's **off by default**. When on, Lumora shows an address, a QR code and a 6-digit pairing code that each device must enter once. Only devices with home-network addresses are answered, locked profiles still need their PIN, kids profiles still see only their folders, and full file paths are never sent. Windows will ask once whether Lumora may use the network: choose *Private networks*.
 
+## Phone remote (feature branch)
+
+On the phone page, tap **Control PC**. The first time, Lumora asks on the PC whether that phone may take control (*Allow* / *Don't allow*). Once allowed, the phone shows a remote bar: play/pause, ±10 s, a seek bar, volume, mute, subtitles, next episode, Skip intro/recap, full screen and stop. Tapping any title or episode starts it **on the PC**. Turn **Control PC** off to go back to watching on the phone.
+
+Normal streaming is a separate mode and doesn't change: other phones keep watching their own titles at the same time. *Settings > Watch on other devices* lists paired devices and has **Stop remote** for each phone that may control the PC.
+
+## Branches and installers
+
+New features are built on their own branch first. Every push to a branch other than `main` builds a Windows installer and attaches it to that workflow run (*Actions > Build Windows installer > the run > Artifacts*, kept 30 days); nothing is committed. Pushes to `main` rebuild `installer/Lumora-Setup.exe` as before.
+
 ## Build from source
 
 Requires Node.js 20 or newer.

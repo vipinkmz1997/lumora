@@ -211,7 +211,8 @@ function createWindow() {
   if (process.env.VITE_DEV_SERVER_URL) win.loadURL(process.env.VITE_DEV_SERVER_URL);
   else win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
 
-  if (process.env.LUMORA_AUTOTEST === 'features') require('./autotest-features.cjs')(win, { library, markers, lan, stateStore });
+  if (process.env.LUMORA_AUTOTEST === 'remote') require('./autotest-remote.cjs')(win, { library, lan });
+  else if (process.env.LUMORA_AUTOTEST === 'features') require('./autotest-features.cjs')(win, { library, markers, lan, stateStore });
   else if (process.env.LUMORA_AUTOTEST) require('./autotest.cjs')(win, library);
 }
 
@@ -313,6 +314,9 @@ function registerIpc() {
   });
   ipcMain.handle('lan:newCode', () => lan.newCode());
   ipcMain.handle('lan:forget', () => lan.forgetDevices());
+  ipcMain.handle('remote:answer', (_e, id, allow) => lan.answerRemote(String(id), !!allow));
+  ipcMain.handle('remote:revoke', (_e, id) => lan.revokeRemote(String(id)));
+  ipcMain.on('remote:state', (_e, st) => { lan.remoteState = st && typeof st === 'object' ? st : { active: false }; });
   ipcMain.handle('player:awake', (_e, on) => {
     if (on && blockerId == null) blockerId = powerSaveBlocker.start('prevent-display-sleep');
     if (!on && blockerId != null) { powerSaveBlocker.stop(blockerId); blockerId = null; }
@@ -339,6 +343,8 @@ app.whenReady().then(async () => {
   lan.on('status', (st) => send('lan:status', st));
   lan.on('progress', (p) => send('lan:progress', p));
   lan.on('mylist', (p) => send('lan:mylist', p));
+  lan.on('remote-request', (r) => { send('remote:request', r); if (win && !win.isFocused()) win.flashFrame(true); });
+  lan.on('remote-cmd', (c) => send('remote:cmd', c));
   registerProtocol();
   registerIpc();
   if (st.settings.lanEnabled) lan.start(st.settings.lanPort || 8484);

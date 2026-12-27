@@ -65,6 +65,8 @@ class LanServer extends EventEmitter {
     this.fails = new Map(); // ip -> { n, until }
     this.unlocked = new Map(); // token hash -> Set(profileId)
     this.procs = new Set();
+    this.pending = new Map(); // token hash -> { name, at } waiting for approval on the PC
+    this.remoteState = { active: false };
   }
 
   lanState() {
@@ -83,7 +85,7 @@ class LanServer extends EventEmitter {
       port: this.port,
       code: lan.code,
       urls: this.server ? addrs.map((a) => `http://${a.address}:${this.port}`) : [],
-      devices: Object.values(lan.tokens).map((t) => ({ name: t.name, at: t.at, last: t.last })),
+      devices: Object.entries(lan.tokens).map(([h, t]) => ({ id: h.slice(0, 12), name: t.name, at: t.at, last: t.last, remote: t.remote === 'allowed' })),
       error: this.error,
     };
   }
@@ -129,6 +131,37 @@ class LanServer extends EventEmitter {
     this.stateStore.save();
     this.emit('status', this.status());
     return this.status();
+  }
+
+  // ---------------- phone remote ----------------
+  answerRemote(id, allow) {
+    const lan = this.lanState();
+    for (const [h, rec] of Object.entries(lan.tokens)) {
+      if (h.slice(0, 12) !== id) continue;
+      rec.remote = allow ? 'allowed' : 'denied';
+      rec.remoteAt = Date.now();
+      this.pending.delete(h);
+    }
+    this.stateStore.save();
+    this.emit('status', this.status());
+    return this.status();
+  }
+
+  revokeRemote(id) {
+    const lan = this.lanState();
+    for (const [h, rec] of Object.entries(lan.tokens)) if (h.slice(0, 12) === id) delete rec.remote;
+    this.stateStore.save();
+    this.emit('status', this.status());
+    return this.status();
+  }
+
+  remoteStatus(tok) {
+    const rec = this.lanState().tokens[tok];
+    if (!rec) return 'none';
+    if (rec.remote === 'allowed') return 'allowed';
+    if (this.pending.has(tok)) return 'pending';
+    if (rec.remote === 'denied' && Date.now() - (rec.remoteAt || 0) < 60000) return 'denied';
+    return 'none';
   }
 
   forgetDevices() {
@@ -231,6 +264,38 @@ class LanServer extends EventEmitter {
     if (prof.pin && !(this.unlocked.get(tok) || new Set()).has(prof.id)) return json(res, 403, { error: 'locked' });
 
     if (p === '/api/library') return json(res, 200, this.libraryFor(prof));
+
+    // Phone remote: a separate, opt-in mode. It never changes what other devices are streaming.
+    if (p === '/api/remote/request' && req.method === 'POST') {
+      let st = this.remoteStatus(tok);
+      if (st === 'none') {
+        const rec = this.lanState().tokens[tok];
+        this.pending.set(tok, { name: rec.name, at: Date.now() });
+        this.emit('remote-request', { id: tok.slice(0, 12), name: rec.name, profile: prof.name });
+        st = 'pending';
+      }
+      return json(res, 200, { status: st });
+    }
+    if (p === '/api/remote/state') {
+      const st = this.remoteStatus(tok);
+      return json(res, 200, { status: st, now: st === 'allowed' ? this.remoteState : null });
+    }
+    if (p === '/api/remote/cmd' && req.method === 'POST') {
+      if (this.remoteStatus(tok) !== 'allowed') return json(res, 403, { error: 'This device isn’t allowed to control the PC.' });
+      const body = await readJson(req);
+      const cmd = String((body && body.cmd) || '');
+      const ALLOWED = ['toggle', 'play', 'pause', 'seekBy', 'seekTo', 'volume', 'volumeBy', 'mute', 'next', 'subs', 'fullscreen', 'skip', 'stop', 'playFile'];
+      if (!ALLOWED.includes(cmd)) return json(res, 400, { error: 'unknown command' });
+      const msg = { cmd, value: typeof body.value === 'number' ? body.value : undefined, profileId: prof.id };
+      if (cmd === 'playFile') {
+        const f = this.allowedFile(prof, body.fileId);
+        if (!f) return json(res, 404, { error: 'not found' });
+        msg.fileId = f.id;
+        msg.start = typeof body.start === 'number' ? body.start : undefined;
+      }
+      this.emit('remote-cmd', msg);
+      return json(res, 200, { ok: true });
+    }
     if (p === '/api/progress' && req.method === 'POST') {
       const body = await readJson(req);
       const f = this.allowedFile(prof, body && body.fileId);

@@ -11,6 +11,7 @@ import { HoverLayer } from './components/HoverCard.jsx';
 import { PlayerHost } from './components/Player.jsx';
 import { SkeletonRows } from './components/Row.jsx';
 import { Logo, LogoMark } from './components/Brand.jsx';
+import { RemoteBridge } from './components/RemoteBridge.jsx';
 
 export default function App() {
   const booted = useApp((s) => s.booted);
@@ -113,6 +114,7 @@ function Shell() {
     <>
       {content}
       <PlayerHost />
+      <RemoteBridge />
       {toast && <div className="toast" key={toast.id}>{toast.text}</div>}
       {drag && profileId && <div className="dropzone"><div><FolderPlus size={48} /><b>Drop folders to add them to your library</b></div></div>}
     </>
