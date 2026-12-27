@@ -355,6 +355,7 @@ function Player({ fileId, titleId, start, auto, chain = 0 }) {
   useEffect(() => { if (countdown === 0) playNext(true); }, [countdown, playNext]);
 
   // ---------- phone remote ----------
+  const remoteSeekTimer = useRef(null);
   const live = useRef({});
   live.current = {
     active: true,
@@ -388,7 +389,13 @@ function Player({ fileId, titleId, start, auto, chain = 0 }) {
         case 'play': if (v && v.paused) togglePlay(); break;
         case 'pause': if (v && !v.paused) togglePlay(); break;
         case 'seekBy': if (typeof c.value === 'number') skip(Math.max(-600, Math.min(600, c.value))); break;
-        case 'seekTo': if (typeof c.value === 'number') seek(c.value); break;
+        case 'seekTo':
+          if (typeof c.value !== 'number') break;
+          // Converted (non-direct) files restart the conversion on every far seek, so wait for the drag to settle.
+          clearTimeout(remoteSeekTimer.current);
+          if (mode === 'direct') seek(c.value);
+          else { setTime(c.value); remoteSeekTimer.current = setTimeout(() => seek(c.value), 400); }
+          break;
         case 'volume': if (typeof c.value === 'number') setVol(c.value / 100); break;
         case 'volumeBy': if (typeof c.value === 'number') { setVol((muted ? 0 : volume) + c.value / 100); doFlash('vol'); } break;
         case 'mute': toggleMute(); break;

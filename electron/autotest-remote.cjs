@@ -87,6 +87,8 @@ module.exports = function run(win, { library, lan }) {
       await js(`[...document.querySelectorAll('.rb-ctl button')].find(b => b.textContent === 'Vol −').click()`, A);
       await wait(800);
       ok((await pcVideo()).vol < vol0, 'volume down from the phone');
+      for (let i = 0; i < 90 && !(await js(`window.lumora.getMarkers(${JSON.stringify(ep2)})`)); i++) await wait(1000);
+      await wait(1500);
       await send('seekTo', ', value: 30');
       await wait(2500);
       const skipText = await js(`(() => { const b = document.querySelector('.rb-skip'); return b && b.style.display !== 'none' ? b.textContent : '' })()`, A);
@@ -94,6 +96,28 @@ module.exports = function run(win, { library, lan }) {
       await js(`document.querySelector('.rb-skip').click()`, A);
       await wait(1500);
       ok((await pcVideo()).t >= 49, 'Skip intro from the phone');
+      // Drag the thick seek bar like a finger: many moves, few commands, exact final position.
+      let seeks = 0;
+      const countSeeks = (c) => { if (c.cmd === 'seekTo') seeks++; };
+      lan.on('remote-cmd', countSeeks);
+      const bar = await js(`(() => { const r = document.querySelector('.rb-seek').getBoundingClientRect(); return { x: r.x, y: r.y + r.height / 2, w: r.width, h: r.height }; })()`, A);
+      log('seek bar height', bar.h);
+      ok(bar.h >= 44, `seek bar touch area is at least 44px tall (${bar.h}px)`);
+      const mouse = (type, x) => A.webContents.sendInputEvent({ type, x: Math.round(x), y: Math.round(bar.y), button: 'left', clickCount: 1 });
+      mouse('mouseDown', bar.x + bar.w * 0.2);
+      for (let i = 0; i <= 30; i++) { mouse('mouseMove', bar.x + bar.w * (0.2 + (0.5 * i) / 30)); await wait(40); }
+      await shot('r07-phone-dragging', A);
+      const bubble = await js(`(() => { const s = document.querySelector('.rb-seek'); return s.classList.contains('dragging') && document.querySelector('.rb-bubble').textContent; })()`, A);
+      ok(!!bubble, `time bubble follows the finger while dragging (${bubble})`);
+      mouse('mouseUp', bar.x + bar.w * 0.7);
+      await wait(2000);
+      lan.off('remote-cmd', countSeeks);
+      const after = await pcVideo();
+      const dur = await js(`document.querySelector('.player-video').duration`);
+      log('seek commands during a 1.2s drag', seeks, 'PC now at', after.t.toFixed(1), 'of', dur.toFixed(1));
+      ok(seeks >= 2 && seeks <= 8, `drag sends a few seeks, not one per move (${seeks})`);
+      ok(Math.abs(after.t - dur * 0.7) < 3, 'PC lands on the released position');
+
       await js(`[...document.querySelectorAll('.rb-ctl button')].find(b => /Next/.test(b.textContent)).click()`, A);
       await wait(3500);
       const ep3 = await js(`window.__lumoraStore.getState().view.list.find(t => t.name === 'Moonbase').files[2]`);

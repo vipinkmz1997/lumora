@@ -312,11 +312,83 @@
     if (remoteBar) remoteBar.remove();
     const title = h('b', { text: 'Connecting…' });
     const sub = h('span', { class: 'rb-sub' });
-    const fill = h('i');
+    const fill = h('i', { class: 'rb-fill' });
+    const knob = h('i', { class: 'rb-knob' });
+    const bubble = h('span', { class: 'rb-bubble' });
     const timeEl = h('span', { class: 'rb-time' });
     const ppBtn = h('button', { class: 'rb-pp', text: '▶', onclick: () => cmd('toggle'), 'aria-label': 'Play or pause' });
     const skipBtn = h('button', { class: 'rb-skip', style: 'display:none', onclick: () => cmd('skip') });
-    const seekEl = h('div', { class: 'rb-seek', onclick: (e) => { if (!remoteNow || !remoteNow.duration) return; const r = seekEl.getBoundingClientRect(); cmd('seekTo', { value: ((e.clientX - r.left) / r.width) * remoteNow.duration }); } }, fill);
+    const seekEl = h('div', { class: 'rb-seek', role: 'slider', 'aria-label': 'Seek on the PC', tabindex: '0' }, h('div', { class: 'rb-rail' }, fill), knob, bubble);
+
+    // Smooth seeking: the bar follows your finger at once, the PC gets at most ~3 seeks a second
+    // while you drag, and the exact final position when you let go.
+    let shown = 0; // seconds currently drawn
+    let polledAt = 0;
+    let polledTime = 0;
+    let drag = null; // { t }
+    let hold = null; // { t, until } keep showing the target until the PC catches up
+    let lastSent = 0;
+    let sendTimer = null;
+    const dur = () => (remoteNow && remoteNow.duration) || 0;
+    const draw = (t) => {
+      const d = dur();
+      shown = t;
+      const pct = d ? Math.max(0, Math.min(1, t / d)) * 100 : 0;
+      fill.style.width = pct + '%';
+      knob.style.left = pct + '%';
+      bubble.style.left = Math.max(8, Math.min(92, pct)) + '%';
+      bubble.textContent = fmt(t);
+    };
+    const posAt = (clientX) => { const r = seekEl.getBoundingClientRect(); return Math.max(0, Math.min(1, (clientX - r.left) / r.width)) * dur(); };
+    const sendSeek = (t, final) => {
+      clearTimeout(sendTimer);
+      const now = performance.now();
+      if (final || now - lastSent > 350) { lastSent = now; cmd('seekTo', { value: t }); }
+      else sendTimer = setTimeout(() => { lastSent = performance.now(); cmd('seekTo', { value: drag ? drag.t : t }); }, 350 - (now - lastSent));
+    };
+    seekEl.addEventListener('pointerdown', (e) => {
+      if (!dur()) return;
+      e.preventDefault();
+      seekEl.setPointerCapture(e.pointerId);
+      drag = { t: posAt(e.clientX) };
+      seekEl.classList.add('dragging');
+      draw(drag.t);
+      if (navigator.vibrate) navigator.vibrate(8);
+    });
+    seekEl.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      drag.t = posAt(e.clientX);
+      draw(drag.t);
+      sendSeek(drag.t, false);
+    });
+    const endDrag = (e) => {
+      if (!drag) return;
+      const t = e && e.clientX != null && e.type !== 'pointercancel' ? posAt(e.clientX) : drag.t;
+      drag = null;
+      seekEl.classList.remove('dragging');
+      clearTimeout(sendTimer);
+      sendSeek(t, true);
+      hold = { t, until: performance.now() + 2500 };
+      polledTime = t;
+      polledAt = performance.now();
+      draw(t);
+    };
+    seekEl.addEventListener('pointerup', endDrag);
+    seekEl.addEventListener('pointercancel', endDrag);
+    seekEl.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); cmd('seekBy', { value: e.key === 'ArrowRight' ? 10 : -10 }); }
+    });
+    // Between polls, move the bar along at playback speed so it glides instead of jumping once a second.
+    let raf = 0;
+    const glide = () => {
+      if (!remoteBar) return;
+      if (!drag && remoteNow && remoteNow.active) {
+        if (hold && performance.now() < hold.until) draw(hold.t + (remoteNow.paused ? 0 : (performance.now() - polledAt) / 1000));
+        else draw(polledTime + (remoteNow.paused ? 0 : (performance.now() - polledAt) / 1000));
+      }
+      raf = requestAnimationFrame(glide);
+    };
+    raf = requestAnimationFrame(glide);
     const subsBtn = h('button', { onclick: () => cmd('subs'), text: 'CC' });
     const nextBtn = h('button', { onclick: () => cmd('next'), text: 'Next ⏭' });
     const muteBtn = h('button', { onclick: () => cmd('mute'), text: '🔇' });
@@ -332,6 +404,7 @@
     remoteBar = h('div', { class: 'remote-bar' },
       h('div', { class: 'rb-head' }, h('span', { class: 'rb-dot' }), h('div', { class: 'rb-text' }, title, sub), skipBtn),
       seekEl, timeEl, controls);
+    remoteBar._stop = () => cancelAnimationFrame(raf);
     document.body.append(remoteBar);
     document.body.classList.add('has-remote');
     const paint = (now) => {
@@ -341,7 +414,12 @@
       title.textContent = playing ? now.name : 'Nothing is playing on the PC';
       sub.textContent = playing ? (now.episode || '') + (now.paused ? (now.episode ? ' · ' : '') + 'Paused' : '') : 'Pick a title below and it starts on the PC.';
       ppBtn.textContent = playing && !now.paused ? '❚❚' : '▶';
-      fill.style.width = playing && now.duration ? (now.time / now.duration) * 100 + '%' : '0';
+      if (playing) {
+        polledTime = now.time;
+        polledAt = performance.now();
+        if (hold && (Math.abs(now.time - hold.t) < 3 || performance.now() > hold.until)) hold = null;
+      }
+      if (!playing && !drag) draw(0);
       timeEl.textContent = playing ? fmt(now.time) + ' / ' + fmt(now.duration) + '  ·  Volume ' + now.volume + '%  ·  Subtitles ' + now.subtitles : '';
       nextBtn.style.display = playing && now.hasNext ? '' : 'none';
       muteBtn.textContent = playing && now.muted ? '🔈 Unmute' : '🔇';
@@ -356,10 +434,11 @@
       } catch (_) {}
     };
     tick();
-    remotePoll = setInterval(tick, 1000);
+    remotePoll = setInterval(tick, 700);
   }
   function unmountRemoteBar() {
     clearInterval(remotePoll);
+    if (remoteBar && remoteBar._stop) remoteBar._stop();
     if (remoteBar) remoteBar.remove();
     remoteBar = null;
     document.body.classList.remove('has-remote');
