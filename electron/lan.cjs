@@ -63,6 +63,9 @@ class LanServer extends EventEmitter {
     this.port = 0;
     this.error = null;
     this.fails = new Map(); // ip -> { n, until }
+    this.pairFails = []; // times of wrong pairing codes from any device (an attacker can change addresses)
+    this.pinFails = new Map(); // profile id -> times of wrong PINs from any device
+    this.devProcs = new Map(); // token hash -> live transcodes for that device
     this.unlocked = new Map(); // token hash -> Set(profileId)
     this.procs = new Set();
   }
@@ -72,6 +75,9 @@ class LanServer extends EventEmitter {
     if (!s.lan) s.lan = {};
     if (!s.lan.code) s.lan.code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
     if (!s.lan.tokens) s.lan.tokens = {};
+    // Forget devices that haven't been used for 180 days.
+    const cutoff = Date.now() - 180 * 864e5;
+    for (const [h, t] of Object.entries(s.lan.tokens)) if ((t.last || t.at || 0) < cutoff) delete s.lan.tokens[h];
     return s.lan;
   }
 
@@ -126,6 +132,7 @@ class LanServer extends EventEmitter {
   newCode() {
     const lan = this.lanState();
     lan.code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    this.pairFails = [];
     this.stateStore.save();
     this.emit('status', this.status());
     return this.status();
@@ -156,6 +163,29 @@ class LanServer extends EventEmitter {
     const f = this.fails.get(ip);
     return f && f.until > Date.now();
   }
+  // Pairing also has a limit across all addresses: 10 wrong codes in 10 minutes pauses pairing and
+  // replaces the code, so guessing from many addresses doesn't help. "New code" in Settings ends the pause.
+  pairPaused() {
+    const now = Date.now();
+    this.pairFails = this.pairFails.filter((t) => now - t < 10 * 60000);
+    return this.pairFails.length >= 10;
+  }
+  pairFail() {
+    this.pairFails.push(Date.now());
+    if (this.pairFails.length === 10) {
+      const lan = this.lanState();
+      lan.code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+      this.stateStore.save();
+      this.emit('status', this.status());
+    }
+  }
+  // A profile PIN allows 10 wrong tries per hour across all devices.
+  pinLocked(pid) {
+    const now = Date.now();
+    const list = (this.pinFails.get(pid) || []).filter((t) => now - t < 3600000);
+    this.pinFails.set(pid, list);
+    return list.length >= 10;
+  }
   fail(ip) {
     const f = this.fails.get(ip) || { n: 0, until: 0 };
     f.n++;
@@ -180,21 +210,26 @@ class LanServer extends EventEmitter {
         'content-security-policy': "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'",
         'x-frame-options': 'DENY',
       });
-      fs.createReadStream(path.join(WEB_DIR, file)).pipe(res);
+      fs.createReadStream(path.join(WEB_DIR, file)).on('error', () => res.destroy()).pipe(res);
       return;
     }
 
     if (p === '/api/pair' && req.method === 'POST') {
       if (this.limited(ip)) return json(res, 429, { error: 'Too many wrong codes. Try again in a few minutes.' });
+      if (this.pairPaused()) return json(res, 429, { error: 'Pairing is paused after too many wrong codes. Press “New code” in Lumora’s Settings on your computer.' });
       const body = await readJson(req);
       const lan = this.lanState();
       const given = String((body && body.code) || '').replace(/\D/g, '');
       if (given.length !== 6 || !crypto.timingSafeEqual(Buffer.from(given), Buffer.from(lan.code))) {
         this.fail(ip);
+        this.pairFail();
         return json(res, 401, { error: 'That code isn’t right. Check the code in Lumora’s Settings on your computer.' });
       }
       const token = crypto.randomBytes(32).toString('hex');
-      lan.tokens[sha(token)] = { name: String((body && body.device) || 'Browser').slice(0, 60), at: Date.now(), last: Date.now() };
+      const name = String((body && body.device) || 'Browser').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, 60) || 'Browser';
+      lan.tokens[sha(token)] = { name, at: Date.now(), last: Date.now() };
+      // Each code works once: the next device needs the new code shown in Settings.
+      lan.code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
       this.stateStore.save();
       this.emit('status', this.status());
       res.setHeader('Set-Cookie', `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000`);
@@ -214,15 +249,21 @@ class LanServer extends EventEmitter {
       const body = await readJson(req);
       const prof = this.profile(body && body.profile);
       if (!prof) return json(res, 404, { error: 'No such profile' });
-      if (prof.pin && sha(`${prof.pin.salt}:${String(body.pin || '')}`) !== prof.pin.hash) { this.fail(ip); return json(res, 401, { error: 'That PIN isn’t right.' }); }
+      if (prof.pin && this.pinLocked(prof.id)) return json(res, 429, { error: 'Too many wrong PINs for this profile. Try again in an hour, or open it on the computer.' });
+      if (prof.pin && !/^\d{4}$/.test(String(body.pin || ''))) { this.fail(ip); this.pinFails.get(prof.id).push(Date.now()); return json(res, 401, { error: 'That PIN isn’t right.' }); }
+      if (prof.pin && sha(`${prof.pin.salt}:${String(body.pin || '')}`) !== prof.pin.hash) { this.fail(ip); this.pinFails.get(prof.id).push(Date.now()); return json(res, 401, { error: 'That PIN isn’t right.' }); }
       if (!this.unlocked.has(tok)) this.unlocked.set(tok, new Set());
       this.unlocked.get(tok).add(prof.id);
       return json(res, 200, { ok: true });
     }
 
     // Artwork only needs a paired device (images are requested by <img> tags without a profile).
-    const im = /^\/img\/([A-Za-z0-9._-]+)$/.exec(p);
-    if (im) return sendFile(req, res, path.join(this.library.imgDir, im[1]), 'image/jpeg');
+    const im = /^\/img\/([A-Za-z0-9_-][A-Za-z0-9._-]{0,200})$/.exec(p);
+    if (im) {
+      const file = path.join(this.library.imgDir, im[1]);
+      if (path.dirname(file) !== path.resolve(this.library.imgDir)) return json(res, 404, { error: 'not found' });
+      return sendFile(req, res, file, 'image/jpeg');
+    }
 
     // Everything below needs a profile this device may use.
     const pid = url.searchParams.get('profile') || req.headers['x-lumora-profile'];
@@ -234,12 +275,17 @@ class LanServer extends EventEmitter {
     if (p === '/api/progress' && req.method === 'POST') {
       const body = await readJson(req);
       const f = this.allowedFile(prof, body && body.fileId);
-      if (f && body.dur > 0) this.emit('progress', { profileId: prof.id, fileId: f.id, pos: +body.pos || 0, dur: +body.dur });
+      const dur = Number(body && body.dur);
+      const pos = Number(body && body.pos) || 0;
+      if (f && Number.isFinite(dur) && dur > 0 && dur < 1e6) this.emit('progress', { profileId: prof.id, fileId: f.id, pos: Math.min(Math.max(0, pos), dur), dur });
       return json(res, 200, { ok: true });
     }
     if (p === '/api/mylist' && req.method === 'POST') {
       const body = await readJson(req);
-      this.emit('mylist', { profileId: prof.id, titleId: String(body.titleId || '') });
+      const titleId = String((body && body.titleId) || '');
+      // Only titles this profile can see.
+      if (!this.libraryFor(prof).titles.some((t) => t.id === titleId)) return json(res, 404, { error: 'not found' });
+      this.emit('mylist', { profileId: prof.id, titleId });
       return json(res, 200, { ok: true });
     }
 
@@ -252,14 +298,23 @@ class LanServer extends EventEmitter {
     if ((m = /^\/transcode\/([a-f0-9]{16})$/.exec(p))) {
       const f = this.allowedFile(prof, m[1]);
       if (!f) return json(res, 404, { error: 'not found' });
+      // Limit live conversions: a device keeps at most 2 (a seek starts a new one before the old one
+      // closes, so the oldest is stopped), and all devices together at most 4.
+      const mine = this.devProcs.get(tok) || new Set();
+      this.devProcs.set(tok, mine);
+      while (mine.size >= 2) { const old = mine.values().next().value; mine.delete(old); try { old.kill('SIGKILL'); } catch (_) {} }
+      if (this.procs.size >= 4) return json(res, 503, { error: 'The computer is already converting videos for other devices. Try again in a moment.' });
       const proc = ff.transcode(f.path, {
-        start: Math.max(0, parseFloat(url.searchParams.get('t') || '0') || 0),
-        audio: Math.max(0, parseInt(url.searchParams.get('a') || '0', 10) || 0),
+        start: Math.min(Math.max(0, parseFloat(url.searchParams.get('t') || '0') || 0), 1e6),
+        audio: Math.min(Math.max(0, parseInt(url.searchParams.get('a') || '0', 10) || 0), 99),
         copyVideo: url.searchParams.get('copy') === '1',
       });
       this.procs.add(proc);
+      mine.add(proc);
       proc.stderr.on('data', () => {});
-      proc.on('close', () => this.procs.delete(proc));
+      proc.on('error', () => {});
+      proc.stdout.on('error', () => {});
+      proc.on('close', () => { this.procs.delete(proc); mine.delete(proc); });
       res.writeHead(200, { 'content-type': 'video/mp4', 'cache-control': 'no-store' });
       proc.stdout.pipe(res);
       res.on('close', () => { try { proc.kill('SIGKILL'); } catch (_) {} });
@@ -346,6 +401,7 @@ function readJson(req) {
     req.on('data', (d) => { b += d; if (b.length > 1e5) req.destroy(); });
     req.on('end', () => { try { resolve(JSON.parse(b || '{}')); } catch (_) { resolve({}); } });
     req.on('error', () => resolve({}));
+    req.on('close', () => resolve({}));
   });
 }
 
@@ -356,6 +412,9 @@ function mimeOf(file) {
 function sendFile(req, res, file, type) {
   let st;
   try { st = fs.statSync(file); } catch (_) { return json(res, 404, { error: 'not found' }); }
+  if (!st.isFile()) return json(res, 404, { error: 'not found' });
+  // A file that is moved, deleted or locked while it streams must not take the app down.
+  const pipe = (s) => { s.on('error', () => res.destroy()); s.pipe(res); };
   const size = st.size;
   const range = req.headers.range;
   if (range) {
@@ -366,11 +425,11 @@ function sendFile(req, res, file, type) {
     end = Math.min(end, size - 1);
     if (start >= size || start > end) { res.writeHead(416, { 'content-range': `bytes */${size}` }); res.end(); return; }
     res.writeHead(206, { 'content-type': type, 'accept-ranges': 'bytes', 'content-length': end - start + 1, 'content-range': `bytes ${start}-${end}/${size}`, 'cache-control': 'no-store' });
-    fs.createReadStream(file, { start, end, highWaterMark: 1 << 20 }).pipe(res);
+    pipe(fs.createReadStream(file, { start, end, highWaterMark: 1 << 20 }));
     return;
   }
   res.writeHead(200, { 'content-type': type, 'accept-ranges': 'bytes', 'content-length': size, 'cache-control': type.startsWith('image') ? 'max-age=86400' : 'no-store' });
-  fs.createReadStream(file, { highWaterMark: 1 << 20 }).pipe(res);
+  pipe(fs.createReadStream(file, { highWaterMark: 1 << 20 }));
 }
 
 function toVtt(txt) {

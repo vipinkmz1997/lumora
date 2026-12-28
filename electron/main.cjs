@@ -78,7 +78,7 @@ function streamFile(file, request) {
     if (start >= size || end >= size) {
       return new Response(null, { status: 416, headers: { 'content-range': `bytes */${size}` } });
     }
-    const stream = fs.createReadStream(file, { start, end, highWaterMark: 1024 * 1024 });
+    const stream = fs.createReadStream(file, { start, end, highWaterMark: 1024 * 1024 }).on('error', () => {});
     return new Response(Readable.toWeb(stream), {
       status: 206,
       headers: {
@@ -90,7 +90,7 @@ function streamFile(file, request) {
       },
     });
   }
-  return new Response(Readable.toWeb(fs.createReadStream(file, { highWaterMark: 1024 * 1024 })), {
+  return new Response(Readable.toWeb(fs.createReadStream(file, { highWaterMark: 1024 * 1024 }).on('error', () => {})), {
     status: 200,
     headers: { 'content-type': type, 'accept-ranges': 'bytes', 'content-length': String(size) },
   });
@@ -204,9 +204,11 @@ function createWindow() {
 
   // Never navigate away or open popups.
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  const home = process.env.VITE_DEV_SERVER_URL || require('url').pathToFileURL(path.join(__dirname, '..', 'dist', 'index.html')).toString();
   win.webContents.on('will-navigate', (e, url) => {
-    if (!url.startsWith(process.env.VITE_DEV_SERVER_URL || 'file://')) e.preventDefault();
+    if (url.split('#')[0] !== home && !(process.env.VITE_DEV_SERVER_URL && url.startsWith(home))) e.preventDefault();
   });
+  win.webContents.on('will-redirect', (e, url) => { if (!url.startsWith(home)) e.preventDefault(); });
 
   if (process.env.VITE_DEV_SERVER_URL) win.loadURL(process.env.VITE_DEV_SERVER_URL);
   else win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
@@ -215,35 +217,55 @@ function createWindow() {
   else if (process.env.LUMORA_AUTOTEST) require('./autotest.cjs')(win, library);
 }
 
+// The app never needs the camera, microphone, location, notifications and so on: refuse them all.
+function lockDownSession() {
+  const { session } = require('electron');
+  const ok = new Set(['fullscreen']);
+  session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(ok.has(perm)));
+  session.defaultSession.setPermissionCheckHandler((_wc, perm) => ok.has(perm));
+  session.defaultSession.on('will-download', (e) => e.preventDefault());
+  app.on('web-contents-created', (_e, wc) => {
+    wc.on('will-attach-webview', (ev) => ev.preventDefault());
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+  });
+}
+
 function send(ch, payload) {
   if (win && !win.isDestroyed()) win.webContents.send(ch, payload);
 }
 
+// Only the app's own page may call into the main process.
+function fromApp(e) {
+  const u = (e.senderFrame && e.senderFrame.url) || '';
+  return !!win && e.sender === win.webContents && (u.startsWith('file://') || (process.env.VITE_DEV_SERVER_URL && u.startsWith(process.env.VITE_DEV_SERVER_URL)));
+}
+
 function registerIpc() {
-  ipcMain.handle('app:info', async () => ({
+  const handle = (ch, fn) => ipcMain.handle(ch, (e, ...a) => { if (!fromApp(e)) throw new Error('blocked'); return fn(e, ...a); });
+  handle('app:info', async () => ({
     platform: process.platform,
     version: app.getVersion(),
     ffmpeg: await ff.checkAvailable(),
     ffmpegPath: ff.paths.FFMPEG,
     dataDir: app.getPath('userData'),
   }));
-  ipcMain.handle('library:get', () => library.snapshot());
-  ipcMain.handle('library:addFolder', async () => {
+  handle('library:get', () => library.snapshot());
+  handle('library:addFolder', async () => {
     const r = await dialog.showOpenDialog(win, { title: 'Add a folder to your Lumora library', properties: ['openDirectory', 'multiSelections'] });
     if (r.canceled) return false;
     for (const p of r.filePaths) await library.addFolder(p);
     return true;
   });
-  ipcMain.handle('library:addPath', async (_e, p) => {
+  handle('library:addPath', async (_e, p) => {
     if (typeof p === 'string' && fs.existsSync(p) && fs.statSync(p).isDirectory()) { await library.addFolder(p); return true; }
     return false;
   });
-  ipcMain.handle('library:removeFolder', (_e, p) => library.removeFolder(p));
-  ipcMain.handle('library:rescan', () => { library.scan(); return true; });
-  ipcMain.handle('library:refreshMeta', async () => { library.clearMetadata(); library.fetchMetadata(true); return true; });
-  ipcMain.handle('library:clearCache', () => { library.clearCache(); return true; });
-  ipcMain.handle('state:get', () => { const { lan: _lan, ...rest } = stateStore.get(); return rest; });
-  ipcMain.handle('state:set', (_e, s) => {
+  handle('library:removeFolder', (_e, p) => library.removeFolder(p));
+  handle('library:rescan', () => { library.scan(); return true; });
+  handle('library:refreshMeta', async () => { library.clearMetadata(); library.fetchMetadata(true); return true; });
+  handle('library:clearCache', () => { library.clearCache(); return true; });
+  handle('state:get', () => { const { lan: _lan, ...rest } = stateStore.get(); return rest; });
+  handle('state:set', (_e, s) => {
     const prev = stateStore.get();
     const oldKey = (prev.settings && prev.settings.tmdbKey) || '';
     const next = { ...s, window: prev.window, lan: prev.lan };
@@ -256,23 +278,23 @@ function registerIpc() {
     }
     return true;
   });
-  ipcMain.handle('tmdb:verify', (_e, key) => tmdb.verify(String(key || '').trim()));
-  ipcMain.handle('sprite:get', (_e, id) => library.ensureSprite(id));
-  ipcMain.handle('subs:get', (_e, id, key) => library.loadSubtitle(id, key).catch(() => null));
-  ipcMain.handle('file:reveal', (_e, id) => {
+  handle('tmdb:verify', (_e, key) => tmdb.verify(String(key || '').trim()));
+  handle('sprite:get', (_e, id) => library.ensureSprite(id));
+  handle('subs:get', (_e, id, key) => library.loadSubtitle(id, key).catch(() => null));
+  handle('file:reveal', (_e, id) => {
     const f = library.fileById(id);
     if (f) shell.showItemInFolder(f.path);
   });
-  ipcMain.handle('window:fullscreen', (_e, on) => {
+  handle('window:fullscreen', (_e, on) => {
     if (typeof on === 'boolean') win.setFullScreen(on);
     return win.isFullScreen();
   });
-  ipcMain.handle('window:overlay', (_e, opts) => {
+  handle('window:overlay', (_e, opts) => {
     try {
       if (process.platform !== 'darwin' && win.setTitleBarOverlay) win.setTitleBarOverlay({ color: 'rgba(0,0,0,0)', symbolColor: opts && opts.hidden ? 'rgba(0,0,0,0)' : '#e8e8f0', height: 40 });
     } catch (_) {}
   });
-  ipcMain.handle('markers:get', (_e, id) => {
+  handle('markers:get', (_e, id) => {
     const f = library.fileById(id);
     if (!f) return null;
     const m = markers.get(f.fp);
@@ -282,7 +304,7 @@ function registerIpc() {
     }
     return m ? { intro: m.intro, recap: m.recap } : null;
   });
-  ipcMain.handle('backup:export', async (_e, payload) => {
+  handle('backup:export', async (_e, payload) => {
     const stamp = new Date().toISOString().slice(0, 10);
     const r = process.env.LUMORA_AUTOTEST && process.env.LUMORA_BACKUP_PATH ? { filePath: process.env.LUMORA_BACKUP_PATH } : await dialog.showSaveDialog(win, {
       title: 'Save a Lumora backup',
@@ -293,7 +315,7 @@ function registerIpc() {
     fs.writeFileSync(r.filePath, JSON.stringify(payload, null, 1));
     return { ok: true, path: r.filePath };
   });
-  ipcMain.handle('backup:import', async () => {
+  handle('backup:import', async () => {
     const r = process.env.LUMORA_AUTOTEST && process.env.LUMORA_BACKUP_PATH ? { filePaths: [process.env.LUMORA_BACKUP_PATH] } : await dialog.showOpenDialog(win, { title: 'Restore a Lumora backup', properties: ['openFile'], filters: [{ name: 'Lumora backup', extensions: ['json'] }] });
     if (r.canceled || !r.filePaths.length) return { ok: false };
     try {
@@ -306,14 +328,15 @@ function registerIpc() {
       return { ok: false, error: 'That file couldn’t be read: ' + e.message };
     }
   });
-  ipcMain.handle('lan:status', () => lan.status());
-  ipcMain.handle('lan:set', async (_e, on, port) => {
+  handle('lan:status', () => lan.status());
+  handle('lan:set', async (_e, on, port) => {
+    port = Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : 8484;
     if (on) { if (lan.server && lan.port !== port) lan.stop(); return lan.start(port || 8484); }
     return lan.stop();
   });
-  ipcMain.handle('lan:newCode', () => lan.newCode());
-  ipcMain.handle('lan:forget', () => lan.forgetDevices());
-  ipcMain.handle('player:awake', (_e, on) => {
+  handle('lan:newCode', () => lan.newCode());
+  handle('lan:forget', () => lan.forgetDevices());
+  handle('player:awake', (_e, on) => {
     if (on && blockerId == null) blockerId = powerSaveBlocker.start('prevent-display-sleep');
     if (!on && blockerId != null) { powerSaveBlocker.stop(blockerId); blockerId = null; }
   });
@@ -339,6 +362,7 @@ app.whenReady().then(async () => {
   lan.on('status', (st) => send('lan:status', st));
   lan.on('progress', (p) => send('lan:progress', p));
   lan.on('mylist', (p) => send('lan:mylist', p));
+  lockDownSession();
   registerProtocol();
   registerIpc();
   if (st.settings.lanEnabled) lan.start(st.settings.lanPort || 8484);

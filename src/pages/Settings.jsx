@@ -175,7 +175,7 @@ function LanSection({ settings, set }) {
   return (
     <section className="set-card">
       <h2><Tv size={20} /> Watch on other devices</h2>
-      <p className="dim">Stream your library to a phone, tablet or TV browser on the same home Wi-Fi. It’s off until you turn it on, and each device has to enter the pairing code below once.</p>
+      <p className="dim">Stream your library to a phone, tablet or TV browser on the same home Wi-Fi. It’s off until you turn it on. Each device enters the pairing code below once, and a fresh code appears after every device that pairs.</p>
       <Toggle label="Allow devices on my home network" hint={lan.running ? `On, at port ${lan.port}` : 'Off'} value={!!lan.running} onChange={(v) => !busy && toggle(v)} />
       {!lan.running && (
         <div className="choice-row">

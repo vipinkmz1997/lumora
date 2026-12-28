@@ -194,7 +194,7 @@ module.exports = function run(win, { library, markers, lan, stateStore }) {
         await wait(1200);
         if (name === 'f07-web-phone') {
           await shot('f07a-web-pair', bw);
-          await bw.webContents.executeJavaScript(`(() => { const i = document.querySelector('.code'); i.value = ${JSON.stringify(st.code)}; i.dispatchEvent(new Event('input')); })()`);
+          await bw.webContents.executeJavaScript(`(() => { const i = document.querySelector('.code'); i.value = ${JSON.stringify(lan.status().code)}; i.dispatchEvent(new Event('input')); })()`);
           await wait(1200);
           await shot('f07b-web-profiles', bw);
         }
@@ -221,6 +221,44 @@ module.exports = function run(win, { library, markers, lan, stateStore }) {
         }
         bw.destroy();
       }
+      // ---------- 6. Security hardening ----------
+      ok(lan.status().code !== st.code, 'pairing code changes after a device pairs');
+      ok((await req('POST', '/api/pair', { body: { code: st.code, device: 'x' } })).status === 401, 'a used pairing code no longer works');
+      ok((await req('GET', '/img/..%2Fstate.json', { cookie })).status >= 400, 'artwork requests cannot leave the artwork folder');
+      ok((await req('GET', '/img/.hidden', { cookie })).status >= 400, 'artwork names starting with a dot are refused');
+      ok((await req('POST', `/api/mylist?profile=${kid.id}`, { cookie, body: { titleId: 'nope' } })).status === 404, 'My List refuses unknown titles');
+      ok((await req('POST', `/api/progress?profile=${adult.id}`, { cookie, body: { fileId: direct.id, pos: 1e12, dur: 'x' } })).status === 200, 'bad progress values are ignored');
+      // Live conversions per device are capped at 2.
+      const opened = [];
+      for (let i = 0; i < 3; i++) {
+        opened.push(http.get({ host: '127.0.0.1', port: 8484, path: `/transcode/${forbidden.id}?profile=${adult.id}&t=${i}`, headers: { cookie } }, (res) => res.resume()).on('error', () => {}));
+        await wait(400);
+      }
+      await wait(800);
+      ok(lan.procs.size <= 2, `one device can run at most 2 conversions (${lan.procs.size})`);
+      for (const o of opened) o.destroy();
+      await wait(800);
+      // Wrong PINs from any number of devices: 10 per hour per profile.
+      for (let i = 0; i < 10; i++) { lan.fails.clear(); await req('POST', '/api/unlock', { cookie, body: { profile: adult.id, pin: '0000' } }); }
+      lan.fails.clear();
+      ok((await req('POST', '/api/unlock', { cookie, body: { profile: adult.id, pin: '1234' } })).status === 429, 'a profile PIN locks for an hour after 10 wrong tries from any device');
+      lan.pinFails.clear();
+      // Wrong pairing codes from many addresses: 10 in 10 minutes pauses pairing and changes the code.
+      const codeBefore = lan.status().code;
+      for (let i = 0; i < 10; i++) { lan.fails.clear(); await req('POST', '/api/pair', { body: { code: '000000' } }); }
+      lan.fails.clear();
+      const codeAfter = lan.status().code;
+      ok(codeAfter !== codeBefore, 'pairing code is replaced after 10 wrong codes');
+      ok((await req('POST', '/api/pair', { body: { code: codeAfter, device: 'x' } })).status === 429, 'pairing pauses after 10 wrong codes');
+      const fresh = lan.newCode().code;
+      ok((await req('POST', '/api/pair', { body: { code: fresh, device: 'x' } })).status === 200, 'New code in Settings ends the pause');
+      // Desktop window: no permissions, no navigating away.
+      ok((await js(`Notification.requestPermission()`)) === 'denied', 'the app window refuses permission requests');
+      const href = await js(`location.href`);
+      await js(`location.href = 'https://example.com/'; 1`);
+      await wait(1500);
+      ok((await js(`location.href`)) === href, 'the app window cannot navigate to a web page');
+
       lan.stop();
       ok((await req('GET', '/')).status === 0, 'server stops when turned off');
     } catch (e) {

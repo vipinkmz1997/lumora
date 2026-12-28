@@ -51,6 +51,15 @@ Top-level folders such as `Anime`, `Kids` or `Documentaries` become their own ro
 - **Skip intro and Skip recap.** Lumora compares episodes of a season in the background to find the shared opening, and the "previously on" scenes reused from the episode before. A button appears at the right moment; both can be skipped automatically in *Settings > Playback*.
 - **Watch on other devices** (*Settings > Watch on other devices*): stream to any phone, tablet or TV browser on your home Wi-Fi. It's **off by default**. When on, Lumora shows an address, a QR code and a 6-digit pairing code that each device must enter once. Only devices with home-network addresses are answered, locked profiles still need their PIN, kids profiles still see only their folders, and full file paths are never sent. Windows will ask once whether Lumora may use the network: choose *Private networks*.
 
+## Security
+
+No app can promise zero vulnerabilities, but Lumora is built to keep the attack surface small:
+
+- **Desktop window:** context isolation, sandboxed renderer, no Node in the page, a strict content security policy, no pop-ups, no navigating away, no webviews, no downloads, and every permission request (camera, microphone, location, notifications) refused. Only the app's own page can call into the main process.
+- **Packaged app:** Electron fuses turn off "run as Node", `NODE_OPTIONS` and debugger flags, and the app only loads from its own archive.
+- **Watch on other devices:** off by default. It answers home-network addresses only and refuses foreign host names. Each pairing code works once. Ten wrong codes in ten minutes, from any number of addresses, replace the code and pause pairing until you press **New code**. A profile PIN allows ten wrong tries per hour across all devices. Each device can run at most two live conversions, and all devices together four. Devices unused for 180 days are forgotten.
+- **Not encrypted:** the phone and TV connection is plain HTTP on your Wi-Fi, so someone on the same network could watch the traffic. Turn streaming off on public or shared Wi-Fi.
+
 ## Build from source
 
 Requires Node.js 20 or newer.

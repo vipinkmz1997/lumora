@@ -1,9 +1,11 @@
 name: Build Windows installer
 
-# Rebuilds installer/Lumora-Setup.exe whenever the app's code changes on main.
+# main: rebuilds installer/Lumora-Setup.exe and commits it whenever the app's code changes.
+# Any other branch (a feature being tried out): builds the installer as a downloadable workflow
+# artifact only, and never commits anything, so main stays untouched until the branch is merged.
 on:
   push:
-    branches: [main]
+    branches: ['**']
     paths-ignore:
       - 'installer/**'
       - '**/*.md'
@@ -13,7 +15,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: build-installer
+  group: build-installer-${{ github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -59,6 +61,7 @@ jobs:
           ) | Set-Content installer/VERSION.txt
 
       - name: Commit the new installer
+        if: github.ref == 'refs/heads/main'
         shell: bash
         env:
           GIT_LFS_SKIP_SMUDGE: '1'
@@ -75,9 +78,16 @@ jobs:
           git pull --rebase origin main
           git push origin HEAD:main
 
+      - name: Name the download
+        id: art
+        shell: bash
+        run: echo "name=Lumora-Setup-${GITHUB_REF_NAME//\//-}-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
       - name: Keep a copy as a workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Lumora-Setup
-          path: installer/Lumora-Setup.exe
-          retention-days: 14
+          name: ${{ steps.art.outputs.name }}
+          path: |
+            installer/Lumora-Setup.exe
+            installer/VERSION.txt
+          retention-days: 30
