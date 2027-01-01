@@ -5,10 +5,10 @@ Everything runs locally. No account, no server, no uploads.
 
 ## Install on Windows
 
-**Download:** [installer/Lumora-Setup.exe](installer/Lumora-Setup.exe) (always the latest build; see `installer/VERSION.txt` for the commit it was built from).
+**Download:** [installer/Lumora-Setup.exe](installer/Lumora-Setup.exe) or the no-install [installer/Lumora-Portable.exe](installer/Lumora-Portable.exe) (always the latest build; see `installer/VERSION.txt` for the commit it was built from).
 
 - **Installer:** run `Lumora-Setup.exe`. It installs for your user only (no admin rights), adds Start menu and desktop shortcuts, and can be removed from *Settings > Apps*.
-- **Portable:** `npm run dist` also builds `Lumora-Portable-1.0.0.exe`, which runs from anywhere (for example a USB drive) without installing.
+- **Portable:** run `Lumora-Portable.exe` from anywhere (for example a USB drive) without installing.
 
 Windows SmartScreen may say the app is from an unknown publisher because it isn't code-signed. Click **More info > Run anyway**.
 
@@ -69,11 +69,11 @@ On Windows it uses electron-builder's NSIS target; on Linux/macOS it builds the 
 
 ## Automatic installer builds
 
-`.github/workflows/build-installer.yml` runs on every push to `main` that changes the code (changes to `installer/` and Markdown files are ignored).
-It builds the app on a Windows runner, packages the NSIS installer, and commits it back as `installer/Lumora-Setup.exe` with a `[skip ci]` commit.
-It can also be started by hand from the Actions tab (*Build Windows installer > Run workflow*), and each run keeps a copy as a downloadable artifact for 14 days.
+`.github/workflows/build-installer.yml` runs on every push that changes the code (changes to `installer/` and Markdown files are ignored).
+It builds the app on a Windows runner and packages the NSIS installer and the portable app. On `main` it commits them back as `installer/Lumora-Setup.exe` and `installer/Lumora-Portable.exe` with a `[skip ci]` commit. On any other branch it commits nothing.
+It can also be started by hand from the Actions tab (*Build Windows installer > Run workflow*), and each run keeps both files as a downloadable artifact for 30 days.
 
-The installer is about 155 MB, over GitHub's 100 MB limit for normal files, so `installer/*.exe` is stored with **Git LFS** (see `.gitattributes`).
+The installer is about 160 MB and the portable app about 135 MB, over GitHub's 100 MB limit for normal files, so `installer/*.exe` is stored with **Git LFS** (see `.gitattributes`).
 Every rebuild adds a new copy to the account's Git LFS storage, and old copies keep counting until they're removed, so keep an eye on *Settings > Billing* if you push very often.
 Cloning without the installer: `GIT_LFS_SKIP_SMUDGE=1 git clone https://github.com/vipinkmz1997/lumora`.
 

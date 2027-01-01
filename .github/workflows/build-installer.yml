@@ -1,9 +1,11 @@
 name: Build Windows installer
 
-# Rebuilds installer/Lumora-Setup.exe whenever the app's code changes on main.
+# main: rebuilds installer/Lumora-Setup.exe and installer/Lumora-Portable.exe and commits them whenever the app's code changes.
+# Any other branch (a feature being tried out): builds the installer as a downloadable workflow
+# artifact only, and never commits anything, so main stays untouched until the branch is merged.
 on:
   push:
-    branches: [main]
+    branches: ['**']
     paths-ignore:
       - 'installer/**'
       - '**/*.md'
@@ -13,7 +15,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: build-installer
+  group: build-installer-${{ github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -40,25 +42,30 @@ jobs:
       - name: Download ffmpeg for Windows
         run: node scripts/fetch-ffmpeg.mjs win32 x64
 
-      - name: Package the installer
-        run: npx electron-builder --win nsis --x64 --publish never
+      - name: Package the installer and the portable app
+        run: npx electron-builder --win nsis portable --x64 --publish never
 
-      - name: Copy the installer into installer/
+      - name: Copy the installer and the portable app into installer/
         shell: pwsh
         run: |
-          $setup = Get-ChildItem release -Filter 'Lumora-Setup-*.exe' | Select-Object -First 1
+          $setup = Get-ChildItem release -Filter 'Lumora-Setup-*.exe' | Where-Object { $_.Name -notmatch 'uninstaller' } | Select-Object -First 1
           if (-not $setup) { throw 'No installer was produced' }
+          $portable = Get-ChildItem release -Filter 'Lumora-Portable-*.exe' | Select-Object -First 1
+          if (-not $portable) { throw 'No portable app was produced' }
           New-Item -ItemType Directory -Force installer | Out-Null
           Copy-Item $setup.FullName installer/Lumora-Setup.exe -Force
+          Copy-Item $portable.FullName installer/Lumora-Portable.exe -Force
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           @(
             "Lumora $version",
             "Built from commit $env:GITHUB_SHA",
             "Built at $((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm')) UTC",
-            "Size $([math]::Round($setup.Length / 1MB, 1)) MB"
+            "Size $([math]::Round($setup.Length / 1MB, 1)) MB",
+            "Portable size $([math]::Round($portable.Length / 1MB, 1)) MB"
           ) | Set-Content installer/VERSION.txt
 
       - name: Commit the new installer
+        if: github.ref == 'refs/heads/main'
         shell: bash
         env:
           GIT_LFS_SKIP_SMUDGE: '1'
@@ -75,9 +82,17 @@ jobs:
           git pull --rebase origin main
           git push origin HEAD:main
 
+      - name: Name the download
+        id: art
+        shell: bash
+        run: echo "name=Lumora-${GITHUB_REF_NAME//\//-}-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
       - name: Keep a copy as a workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Lumora-Setup
-          path: installer/Lumora-Setup.exe
-          retention-days: 14
+          name: ${{ steps.art.outputs.name }}
+          path: |
+            installer/Lumora-Setup.exe
+            installer/Lumora-Portable.exe
+            installer/VERSION.txt
+          retention-days: 30
