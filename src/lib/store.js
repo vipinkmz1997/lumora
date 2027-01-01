@@ -13,6 +13,7 @@ const defaultSettings = {
   playerFullscreen: true,
   subtitleSize: 'medium',
   subtitleStyle: 'classic',
+  videoFit: 'fit',
   preferredSubLang: '',
   volume: 1,
   reduceMotion: false,

@@ -40,8 +40,9 @@ Top-level folders such as `Anime`, `Kids` or `Documentaries` become their own ro
 - Details modal: preview, play/resume, My List, ratings, season picker, episode list with progress, "More like this", file info
 - Search across titles, episode names, cast, genres and folders
 - Full-screen player: seek bar with thumbnail previews, ±10s, volume, speed (0.5x to 2x), audio tracks, subtitles (.srt/.vtt sidecars and text subtitles inside MKV/MP4), subtitle size and style, episode list, next-episode card with countdown, "Are you still watching?", "You're watching" pause screen
+- Picture size (feature branch): + and − make the picture bigger or smaller evenly on all sides (100% to 300%, keeping its shape), and Fill screen removes black bars by filling the screen
 - Plays MP4, MKV, WebM, MOV, AVI, WMV, TS and more. Files Chromium can't play natively (AC3/DTS audio, MPEG-4 Part 2, 10-bit H.264, etc.) are converted on the fly with the bundled ffmpeg
-- Keyboard: Space/K play, ←/→ or J/L seek, ↑/↓ volume, M mute, F full screen, C subtitles, N next episode, < > speed, 0-9 jump, Esc back, / search
+- Keyboard: Space/K play, ←/→ or J/L seek, ↑/↓ volume, M mute, F full screen, C subtitles, N next episode, < > speed, + − picture size, Z fill screen, 0-9 jump, Esc back, / search
 
 ## New in 1.1
 

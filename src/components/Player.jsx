@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft, Play, Pause, RotateCcw, RotateCw, Volume2, Volume1, VolumeX, Maximize, Minimize, SkipForward,
-  Layers, MessageSquareText, Gauge, Check,
+  Layers, MessageSquareText, Gauge, Check, Scan, Plus, Minus,
 } from 'lucide-react';
 import { useApp, useSettings } from '../lib/store.js';
 import { nextFile, episodeTitle, episodeOverview, isDone, getProg } from '../lib/derive.js';
@@ -10,6 +10,12 @@ import { parseSubtitles, activeCues } from '../lib/subs.js';
 import { Img } from './Img.jsx';
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+// Picture size: zoom grows the picture evenly on all sides and keeps its shape. It lasts while the
+// app is open (so the next episode keeps it); "Fill screen" is remembered in Settings.
+const ZOOM_MIN = 1;
+const ZOOM_MAX = 3;
+const ZOOM_STEP = 0.1;
+let sessionZoom = 1;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 export function PlayerHost() {
@@ -58,6 +64,8 @@ function Player({ fileId, titleId, start, auto, chain = 0 }) {
   const [volume, setVolume] = useState(settings.volume ?? 1);
   const [muted, setMuted] = useState(false);
   const [rate, setRate] = useState(1);
+  const [zoom, setZoomState] = useState(sessionZoom);
+  const fill = settings.videoFit === 'fill';
   const [ui, setUi] = useState(true);
   const [menu, setMenu] = useState(null);
   const [subKey, setSubKey] = useState(null);
@@ -265,6 +273,21 @@ function Player({ fileId, titleId, start, auto, chain = 0 }) {
     useApp.getState().updateSettings({ preferredSubLang: s ? ((s.lang && s.lang !== 'und') ? s.lang.slice(0, 2) : s.label.toLowerCase().slice(0, 4)) : '' });
   };
 
+  const setZoom = (z) => {
+    const nz = Math.round(clamp(z, ZOOM_MIN, ZOOM_MAX) * 10) / 10;
+    sessionZoom = nz;
+    setZoomState(nz);
+    return nz;
+  };
+  const zoomBy = (d) => {
+    const nz = setZoom(zoom + d);
+    useApp.getState().notify(nz === 1 ? 'Picture size: normal' : `Picture size: ${Math.round(nz * 100)}%`, 1200);
+  };
+  const toggleFill = () => {
+    const on = !fill;
+    useApp.getState().updateSettings({ videoFit: on ? 'fill' : 'fit' });
+    useApp.getState().notify(on ? 'Fill screen: on (edges may be cut off)' : 'Fill screen: off', 1500);
+  };
   const chooseRate = (r) => { setRate(r); if (vref.current) vref.current.playbackRate = r; };
 
   // ---------- video events ----------
@@ -369,6 +392,9 @@ function Player({ fileId, titleId, start, auto, chain = 0 }) {
       else if (k === 'ArrowDown') { setVol((v ? v.volume : volume) - 0.1); doFlash('vol'); }
       else if (k === 'm' || k === 'M') toggleMute();
       else if (k === 'f' || k === 'F') toggleFs();
+      else if (k === '+' || k === '=') zoomBy(ZOOM_STEP);
+      else if (k === '-' || k === '_') zoomBy(-ZOOM_STEP);
+      else if (k === 'z' || k === 'Z') toggleFill();
       else if ((k === 'n' || k === 'N') && nextId) playNext(false);
       else if (k === 'c' || k === 'C') {
         const opts = [null, ...file.subs.map((s) => s.key)];
@@ -444,7 +470,8 @@ function Player({ fileId, titleId, start, auto, chain = 0 }) {
     >
       <video
         ref={vref}
-        className="player-video"
+        className={`player-video ${fill ? 'is-fill' : ''}`}
+        style={zoom !== 1 ? { transform: `scale(${zoom})` } : undefined}
         src={src}
         autoPlay
         playsInline
@@ -551,6 +578,7 @@ function Player({ fileId, titleId, start, auto, chain = 0 }) {
             )}
             <button className={`icon-btn big ${menu === 'subs' ? 'is-on' : ''}`} onClick={() => setMenu(menu === 'subs' ? null : 'subs')} aria-label="Audio and subtitles" data-tip="Audio & subtitles"><MessageSquareText size={29} /></button>
             <button className={`icon-btn big ${menu === 'speed' ? 'is-on' : ''}`} onClick={() => setMenu(menu === 'speed' ? null : 'speed')} aria-label="Playback speed" data-tip="Playback speed"><Gauge size={29} /></button>
+            <button className={`icon-btn big ${menu === 'size' ? 'is-on' : ''} ${zoom !== 1 || fill ? 'has-dot' : ''}`} onClick={() => setMenu(menu === 'size' ? null : 'size')} aria-label="Picture size" data-tip="Picture size"><Scan size={29} /></button>
             <button className="icon-btn big" onClick={toggleFs} aria-label="Full screen">{fullscreen ? <Minimize size={29} /> : <Maximize size={29} />}</button>
           </div>
         </div>
@@ -579,6 +607,29 @@ function Player({ fileId, titleId, start, auto, chain = 0 }) {
                   <button key={sz} className={settings.subtitleSize === sz ? 'on' : ''} onClick={() => useApp.getState().updateSettings({ subtitleSize: sz })} style={{ fontSize: { small: 12, medium: 15, large: 18, xl: 21 }[sz] }}>Aa</button>
                 ))}
               </div>
+            </div>
+          </div>
+        )}
+
+        {menu === 'size' && (
+          <div className="pmenu pmenu-size" onMouseDown={(e) => e.stopPropagation()}>
+            <h4>Picture size</h4>
+            <div className="size-zoom">
+              <button className="size-step" onClick={() => zoomBy(-ZOOM_STEP)} disabled={zoom <= ZOOM_MIN} aria-label="Make the picture smaller"><Minus size={26} /></button>
+              <div className="size-val"><b>{Math.round(zoom * 100)}%</b><span>{zoom === 1 ? 'Normal size' : 'Zoomed in'}</span></div>
+              <button className="size-step" onClick={() => zoomBy(ZOOM_STEP)} disabled={zoom >= ZOOM_MAX} aria-label="Make the picture bigger"><Plus size={26} /></button>
+            </div>
+            <div className="size-modes">
+              <button className={!fill ? 'on' : ''} onClick={() => fill && toggleFill()}>
+                <i className="fit-ico" /><span><b>Fit</b><em>Whole picture, black bars if needed</em></span>
+              </button>
+              <button className={fill ? 'on' : ''} onClick={() => !fill && toggleFill()}>
+                <i className="fill-ico" /><span><b>Fill screen</b><em>No black bars, edges may be cut off</em></span>
+              </button>
+            </div>
+            <div className="size-foot">
+              <button className="btn btn-glass sm" onClick={() => { setZoom(1); if (fill) toggleFill(); }} disabled={zoom === 1 && !fill}>Reset</button>
+              <span className="pm-hint size-keys">Keys: + and − to zoom, Z for fill screen</span>
             </div>
           </div>
         )}

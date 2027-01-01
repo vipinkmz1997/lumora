@@ -126,6 +126,7 @@ export function SettingsPage() {
         <h2><Sparkles size={20} /> Appearance</h2>
         <Toggle label="Play the intro animation at launch" value={settings.showIntro} onChange={(v) => set({ showIntro: v })} />
         <Toggle label="Reduce motion" hint="Fewer zoom and slide animations." value={settings.reduceMotion} onChange={(v) => set({ reduceMotion: v })} />
+        <Toggle label="Fill the screen with the video" hint="Removes black bars by cutting off the edges of the picture. You can also change this while watching." value={settings.videoFit === 'fill'} onChange={(v) => set({ videoFit: v ? 'fill' : 'fit' })} />
       </section>
 
       <section className="set-card">
@@ -133,7 +134,7 @@ export function SettingsPage() {
         <div className="keys">
           {[
             ['Space / K', 'Play or pause'], ['← / →', 'Back or forward 10 seconds'], ['↑ / ↓', 'Volume'], ['M', 'Mute'], ['F', 'Full screen'],
-            ['C', 'Cycle subtitles'], ['N', 'Next episode'], ['< / >', 'Slower or faster'], ['0 – 9', 'Jump to 0% – 90%'], ['Esc', 'Back'], ['/ or Ctrl+F', 'Search'],
+            ['C', 'Cycle subtitles'], ['N', 'Next episode'], ['< / >', 'Slower or faster'], ['+ / −', 'Bigger or smaller picture'], ['Z', 'Fill screen (no black bars)'], ['0 – 9', 'Jump to 0% – 90%'], ['Esc', 'Back'], ['/ or Ctrl+F', 'Search'],
           ].map(([k, d]) => <div key={k}><kbd>{k}</kbd><span>{d}</span></div>)}
         </div>
       </section>

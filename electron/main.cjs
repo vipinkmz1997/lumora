@@ -55,6 +55,7 @@ function defaultState() {
       previewSound: false,
       subtitleSize: 'medium',
       subtitleStyle: 'classic',
+      videoFit: 'fit',
       preferredSubLang: '',
       volume: 1,
       reduceMotion: false,
@@ -212,6 +213,7 @@ function createWindow() {
   else win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
 
   if (process.env.LUMORA_AUTOTEST === 'features') require('./autotest-features.cjs')(win, { library, markers, lan, stateStore });
+  else if (process.env.LUMORA_AUTOTEST === 'zoom') require('./autotest-zoom.cjs')(win, library);
   else if (process.env.LUMORA_AUTOTEST) require('./autotest.cjs')(win, library);
 }
 
